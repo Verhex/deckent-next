@@ -105,7 +105,7 @@ describe('the system prompt of a turn that may ask for steps (v18)', () => {
 
 // Every slash command has its answer in the chat, or says why not. A new command without a row here is red.
 const COVERAGE: Readonly<Record<string, { operation?: DeckentOperationId; steps?: readonly DeckentStepId[] } | { tool: string } | { none: 'write: a later slice' | 'terminal only' | 'read: a later slice' }>> = {
-  hub: { none: 'read: a later slice' }, do: { tool: 'propose_work' }, status: { operation: 'installation.check' }, workers: { operation: 'workers.list' }, tasks: { operation: 'runs.show' },
+  agents: { none: 'read: a later slice' }, hub: { none: 'read: a later slice' }, do: { tool: 'propose_work' }, status: { operation: 'installation.check' }, workers: { operation: 'workers.list' }, tasks: { operation: 'runs.show' },
   run: { operation: 'runs.show' }, runs: { operation: 'runs.list', steps: ['jobs.hold', 'jobs.resume'] }, deliver: { operation: 'deliveries.list', steps: ['deliveries.open'] }, transcript: { none: 'read: a later slice' }, approvals: { operation: 'approvals.list', steps: ['approvals.open'] },
   cancel: { steps: ['jobs.cancel'] }, 'service-restart': { none: 'write: a later slice' }, context: { none: 'terminal only' }, resume: { none: 'terminal only' }, rename: { none: 'terminal only' },
   clear: { none: 'terminal only' }, copy: { none: 'terminal only' }, mode: { steps: ['mode.change'] }, reasoning: { tool: 'session_state' }, scratch: { tool: 'scratch_list' }, mcp: { tool: 'propose_mcp_server' },

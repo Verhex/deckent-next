@@ -6,5 +6,5 @@ export * from './internal/suggestions.js';
 export { signCatalogActions, canSignCatalogActions } from './internal/signing.js';
 export { AgentCatalogPolicyAuthorization } from './internal/authorization.js';
 export { catalogCommandDigest, personaDigest, registeredWorkClassIds, configuredWorkClassIds, firstWorkClassId, skillContentDigest, skillSetDigest, skillSignatureMessage } from './internal/digests.js';
-export { agentPromptBytes, agentPromptParts, agentSelectionSummary, pinnedAgentSkills, selectTaskAgents, selectTaskAgentsFrom } from './internal/selection.js';
+export { agentPromptBytes, agentPromptParts, agentSelectionSummary, pinnedAgentSkills, pinnedTaskAgent, selectTaskAgents, selectTaskAgentsFrom } from './internal/selection.js';
 export type { ScorecardResult, ScorecardState } from './internal/scorecards.js';

@@ -9,7 +9,7 @@ export async function openSqliteAuditStore(path: string, options: SqliteLedgerOp
   const implementation = await import('./internal/open.js');
   return implementation.openSqliteAuditStore(path, options, migrationMode);
 }
-export async function openReadOnlyAuditStore(path: string, options: SqliteLedgerOptions): Promise<AuditCheckpointStore & { close(): void }> {
+export async function openReadOnlyAuditStore(path: string, options: SqliteLedgerOptions): Promise<AuditCheckpointStore & { close(): void; workerRefusalId(scopeId: string, attemptId: string): string | undefined }> {
   return (await import('./internal/read.js')).openReadOnlyAuditStore(path, options);
 }
 // A store on a caller's open ledger connection, so an audit event commits in the caller's transaction (K5 pool hold); no driver load.

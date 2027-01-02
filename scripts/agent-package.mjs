@@ -6,13 +6,13 @@
 //          signed package and the public values, and replaces neither
 //   verify [--bundle <file> --record <values file>]  check a signed package (default: the shipped file against the product record)
 import { createPrivateKey } from 'node:crypto';
-import { closeSync, constants, existsSync, fstatSync, fsyncSync, lstatSync, openSync, readFileSync, realpathSync, unlinkSync, writeFileSync } from 'node:fs';
+import { closeSync, constants, existsSync, fstatSync, fsyncSync, lstatSync, openSync, readdirSync, readFileSync, realpathSync, unlinkSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
-const SOURCES = 'assets/agent-catalog/first-agents', BUNDLE = 'assets/agent-catalog/first-agents.bundle.json', RECORD = 'src/engine/core/hub-client/internal/first-agents.json';
+const SOURCES = 'assets/agent-catalog/first-agents', BUNDLE = 'assets/agent-catalog/first-agents.bundle.json', EARLIER = 'assets/agent-catalog/first-agents-earlier', RECORD = 'src/engine/core/hub-client/internal/first-agents.json';
 const json = path => JSON.parse(readFileSync(path, 'utf8'));
 // Only the product's own encoders and verifiers (compiled) build or judge a package; nothing canonical is rewritten here.
 const product = async () => ({ ...await import('#platform/index.js'), ...await import('#domain/index.js'), ...await import('#engine/index.js') });
@@ -102,6 +102,49 @@ export async function signPackage({ root = ROOT, signer, name, atMs }) {
   p.verifyBuiltinPackage(p.builtinAgentPackageSchema.parse({ ...record, ...values }), bytes);
   return { bytes, values, keyId: signer.keyId };
 }
+/** The one rule for a released package: the exact bytes the product's own encoder makes, under the recorded manifest digest and publisher key. A scope keeps
+ * those bytes, so a file that only still verifies could not take the place of its copy. Returns the version. */
+function releasedVersion(p, file, bytes, { packageId, manifestDigest, publisher: { publicKey } }) {
+  try {
+    const bundle = p.decodeHubBundle(bytes), { manifest, envelope, files } = bundle;
+    p.verifyHubPackage(manifest, envelope, files, { publisher: { keyId: p.ed25519KeyId(Buffer.from(publicKey, 'base64')), publicKey, role: 'publisher', active: true }, reviewers: [] });
+    if (manifest.packageId !== packageId || envelope.payloadDigest !== manifestDigest) throw new Error('another package than the record names');
+    if (!bytes.equals(p.encodeHubBundle(bundle))) throw new Error('its bytes were changed after signing');
+    return manifest.version;
+  } catch (error) { throw new Error(`agent package: ${file} is not the exact package that was signed (${error.code ?? error.message})`, { cause: error }); }
+}
+/** The signed files of the earlier versions in the record's `released` list, which a release ships so that a damaged kept copy, still read by jobs accepted with
+ * that version, can be put back. Each is checked against its own entry; a missing, different, linked or unlisted one stops. Returns the paths. */
+function earlierFiles(p, root, record) {
+  const folder = join(root, EARLIER), found = lstatSync(folder, { throwIfNoEntry: false }), stop = (name, why) => { throw new Error(`agent package: ${EARLIER}${name && `/${name}`} ${why}`); };
+  if (found && !found.isDirectory()) stop('', 'is not a folder');
+  const listed = new Map(record.released.map(row => [`${row.version}.bundle.json`, row]));
+  for (const name of found ? readdirSync(folder) : []) if (!listed.has(name)) stop(name, `is not in the list of released versions (${RECORD})`);
+  for (const [name, { version, publisher, manifestDigest, digest }] of listed) {
+    const file = lstatSync(join(folder, name), { throwIfNoEntry: false });
+    if (!file) stop(name, 'is missing; a released version stays in every later release');
+    if (!file.isFile()) stop(name, 'is not a regular file');
+    const bytes = readFileSync(join(folder, name));
+    if (p.sha256(bytes) !== digest) stop(name, 'is not the package that was released');
+    if (releasedVersion(p, `${EARLIER}/${name}`, bytes, { packageId: record.packageId, manifestDigest, publisher }) !== version || !p.higherHubVersion(record.version, version)) stop(name, 'is not an earlier version of this package');
+  }
+  return [...listed.keys()].map(name => `${EARLIER}/${name}`);
+}
+/** The `released` list of the version being signed: the version that ships now joins it with its own publisher, and its signed file must already be kept. */
+async function releasedWith(root) {
+  const p = await product(), record = p.builtinAgentPackageSchema.parse(json(join(root, RECORD))), { released, publisher, manifestDigest } = record, shipped = existsSync(join(root, BUNDLE));
+  // Only a record without a publisher is the one before the first signature.
+  if (!publisher && !shipped) { earlierFiles(p, root, record); return released; }
+  if (!publisher) throw new Error(`nothing was signed: ${RECORD} no longer names the publisher of ${BUNDLE}; put its publisher, manifestDigest and released back first`);
+  if (!shipped) throw new Error(`nothing was signed: ${RECORD} names a signed package but ${BUNDLE} is missing; put that exact file back first`);
+  const bytes = readFileSync(join(root, BUNDLE)), version = releasedVersion(p, BUNDLE, bytes, record);
+  if (version === record.version) { earlierFiles(p, root, record); return released; }
+  const file = `${EARLIER}/${version}.bundle.json`;
+  if (!existsSync(join(root, file))) throw new Error(`nothing was signed: first keep the signed ${version} package, which jobs accepted with it still need: copy ${BUNDLE} to ${file}`);
+  const next = [...released, { version, publisher, manifestDigest, digest: p.sha256(bytes) }];
+  earlierFiles(p, root, { ...record, released: next });
+  return next;
+}
 /** Signs into two new files: the package and its public values. Nothing is replaced; both places are checked before the key is opened, and a failed
  * write leaves neither file behind. */
 export async function signToFiles({ root = ROOT, key, name, out, values, atMs }) {
@@ -109,25 +152,26 @@ export async function signToFiles({ root = ROOT, key, name, out, values, atMs })
   if (bundle === record) throw new Error('--out and --values must be two different files');
   const taken = [bundle, record].filter(path => lstatSync(path, { throwIfNoEntry: false }));
   if (taken.length) throw new Error(`nothing was signed and nothing changed: ${taken.join(' and ')} ${taken.length > 1 ? 'exist' : 'exists'} already. Check an earlier result with agent-package.mjs verify --bundle <file> --record <values file>; to sign again, give new file names or remove the old files first`);
-  const signed = await signPackage({ root, signer: await openSigner(key), name, atMs }), facts = { keyId: signed.keyId, ...signed.values }, written = [];
+  const released = await releasedWith(root), signed = await signPackage({ root, signer: await openSigner(key), name, atMs }), facts = { keyId: signed.keyId, ...signed.values, released }, written = [];
   try { for (const [path, data] of [[bundle, signed.bytes], [record, `${JSON.stringify(facts, null, 2)}\n`]]) { const fd = openSync(path, 'wx', 0o644); written.push(path); try { writeFileSync(fd, data); } finally { closeSync(fd); } } }
   catch (error) { for (const path of written) unlinkSync(path); throw new Error(`the signed files were not kept: cannot write ${error.path ?? record} (${error.code}); free the place or choose another folder, then sign again`, { cause: error }); }
   return { bundle, values: record, ...facts };
 }
 /** The release gate. No publisher key in the product record: nothing ships, and the reason is said. A key with a missing, wrongly signed or outdated package stops the release. */
 export async function releaseAgentPackage(root = ROOT, { record = json(join(root, RECORD)), bundle = join(root, BUNDLE) } = {}) {
-  if (!record.publisher) return { shipped: false, reason: `no publisher key in ${RECORD}: the product offers no built-in agent package` };
-  if (!existsSync(bundle)) throw new Error(`agent package: the product record names a publisher but the signed package ${BUNDLE} is missing`);
   const p = await product(), accepted = p.builtinAgentPackageSchema.parse(record);
-  let signed;
-  try { signed = p.verifyBuiltinPackage(accepted, readFileSync(bundle)); } catch (error) { throw new Error(`agent package: the signed package does not match the product record (${error.code ?? error.message})`, { cause: error }); }
+  if (!accepted.publisher) return { shipped: false, reason: `no publisher key in ${RECORD}: the product offers no built-in agent package` };
+  if (!existsSync(bundle)) throw new Error(`agent package: the product record names a publisher but the signed package ${BUNDLE} is missing`);
+  const bytes = readFileSync(bundle); let signed;
+  try { signed = p.verifyBuiltinPackage(accepted, bytes); } catch (error) { throw new Error(`agent package: the signed package does not match the product record (${error.code ?? error.message})`, { cause: error }); }
+  releasedVersion(p, bundle, bytes, accepted);
   const unsigned = manifest => p.canonicalHubJson({ ...manifest, publishedAtMs: 0, items: manifest.items.map(row => ({ ...row, signature: null }))
     .sort((a, b) => (`${a.kind}/${a.skillId ?? a.agentId}` < `${b.kind}/${b.skillId ?? b.agentId}` ? -1 : 1)) }), now = await items(root, () => null);
   if (unsigned(signed.manifest) !== unsigned(manifestOf(now.source, now.items, 0))) throw new Error(`agent package: ${SOURCES} changed after signing; sign a new version`);
-  return { shipped: true, packageId: accepted.packageId, version: accepted.version, manifestDigest: accepted.manifestDigest, keyId: signed.envelope.signatures[0].keyId };
+  return { shipped: true, packageId: accepted.packageId, version: accepted.version, manifestDigest: accepted.manifestDigest, keyId: signed.envelope.signatures[0].keyId, earlier: earlierFiles(p, root, accepted) };
 }
-/** What of `assets/agent-catalog` a published package carries: the signed file when it ships, never the unsigned sources. */
-export const shipsAgentAsset = (path, release) => !path.startsWith('assets/agent-catalog') || release.shipped && ['assets/agent-catalog', BUNDLE].includes(path);
+/** What of `assets/agent-catalog` a published package carries: the signed package and the listed earlier ones when they ship, never the unsigned sources or another file. */
+export const shipsAgentAsset = (path, release) => !path.startsWith('assets/agent-catalog') || release.shipped && ['assets/agent-catalog', BUNDLE, ...release.earlier, ...(release.earlier.length ? [EARLIER] : [])].includes(path);
 
 /** The public facts of a key file, so that a backup can be read back and compared with what keygen printed. */
 export async function publicKeyOf(path) { const { spki, keyId } = await openSigner(path); return { publicKey: spki.toString('base64'), keyId }; }
@@ -146,8 +190,8 @@ async function main([action, ...rest]) {
     if (!values.bundle) return releaseAgentPackage();
     for (const path of [values.bundle, values.record]) if (!existsSync(path)) throw new Error(`there is no file ${resolve(path)}; give the two files that sign wrote`);
     let signed; try { signed = json(values.record); } catch (error) { throw new Error(`${resolve(values.record)} is not the values file that sign wrote; sign again with new file names`, { cause: error }); }
-    const { manifestDigest, publisher } = signed;
-    return releaseAgentPackage(ROOT, { bundle: resolve(values.bundle), record: { ...json(join(ROOT, RECORD)), manifestDigest, publisher } });
+    const { manifestDigest, publisher, released } = signed;
+    return releaseAgentPackage(ROOT, { bundle: resolve(values.bundle), record: { ...json(join(ROOT, RECORD)), manifestDigest, publisher, released } });
   }
   throw new Error('usage: agent-package.mjs keygen --key <new file> | public --key <file> | sign --key <file> --name <publisher> --out <new file> --values <new file> [--at <ISO time>] | verify [--bundle <file> --record <values file>]');
 }

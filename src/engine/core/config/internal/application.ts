@@ -151,7 +151,7 @@ export class ConfigApplication {
       if (item.keyPath === cardless) throw new ConfigApplicationError('CONFIG_APPROVAL_REQUIRED'); // decided now: a cardless key never reaches a card
       const subject = configChangeSubject(preview, item, unset, authorization.ruleId ?? 'policy');
       const admission = await approvals.admit(item, subject, authorization, proposal, writtenEntry(preview, item.keyPath, document));
-      if ('pending' in admission) return { status: 'approval-pending', commandId: item.commandId, expect: preview.digest, keyPath: item.keyPath, layer: preview.layer, approval: admission.pending };
+      if ('pending' in admission) return { status: 'approval-pending', commandId: admission.commandId ?? item.commandId, expect: preview.digest, keyPath: item.keyPath, layer: preview.layer, approval: admission.pending };
       subjects.push(subject); approvalId = admission.approved.approvalId;
     }
     return { status: 'applied', result: await this.write(inputs, unset, approvals, subjects, proposal), approvalId };
@@ -200,7 +200,8 @@ export class ConfigApplication {
       if (subjects.some(subject => subject && snapshot.digest !== subject.expectDigest)) throw new ConfigApplicationError('CONFIG_APPROVAL_STALE');
       if (inputs.some(item => item.expect !== undefined && item.expect !== snapshot.digest)) throw new ConfigApplicationError('CONFIG_CONCURRENT_REVISION_HOLD');
       const document = await this.plan(inputs, snapshot, unset);
-      const events: AuditEvent[] = [];
+      const events: AuditEvent[] = [], afterDigest = digestText(serializeJsonDocument(document));
+      let replay = false;
       for (const [index, input] of inputs.entries()) {
         const approved = subjects[index];
         let revision: string, approvalId: string | null = null;
@@ -212,16 +213,22 @@ export class ConfigApplication {
             const admission = await approvals.admit(input, approved, current, proposal, writtenEntry(snapshot, input.keyPath, document));
             if (!('approved' in admission)) throw new ConfigApplicationError('CONFIG_APPROVAL_REQUIRED');
             approvalId = admission.approved.approvalId;
+            // The file may have returned to the previewed bytes. Check every approval before recording any of them.
+            if (await admission.approved.used()) {
+              if (snapshot.digest !== afterDigest) throw new ConfigApplicationError('CONFIG_APPROVAL_USED');
+              replay = true;
+            }
           }
           revision = current.revision;
         }
         const event: AuditEvent = { schemaVersion: AUDIT_EVENT_SCHEMA_VERSION, eventId: randomUUID(), scopeId: input.scopeId,
           principal: { issuer: input.principal.issuer, subject: input.principal.subject }, policyRevision: revision, atMs: Date.now(),
           subject: { kind: 'config-change' as const, action: unset ? 'unset' as const : 'set' as const, layer: snapshot.layer,
-            keyPath: input.keyPath, commandId: input.commandId, beforeDigest: snapshot.digest, afterDigest: digestText(serializeJsonDocument(document)),
+            keyPath: input.keyPath, commandId: input.commandId, beforeDigest: snapshot.digest, afterDigest,
             ...(approvalId === null ? {} : { approvalId }) } };
         events.push(event);
       }
+      if (replay) return { document, event: null };
       for (const event of events) {
         await assertHeld?.();
         await this.authority.audit(event);

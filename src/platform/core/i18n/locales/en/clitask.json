@@ -18,6 +18,8 @@
   "cli.task.integration.delivered": "Delivered commit {commit} at {ref}. Source HEAD, index and working files are unchanged.",
   "cli.task.integration.adopted": "Adopted: {ref} moved from {from} to {to} (sequence {sequence}). Basis: recorded Task acceptance, not verification; checkout, index and working files are unchanged.",
   "cli.task.integration.rolledBack": "Rolled back: {ref} moved from {from} to {to} (sequence {sequence}). Checkout, index and working files are unchanged.",
+  "cli.task.integration.rollbackSealed": "Rollback record completed. This step did not change any files.",
+  "cli.task.integration.rollbackReceipt": "Previous rollback receipt · {command}. No files were changed.",
   "cli.task.integration.filesRolledBack": "Put back: {count} file(s) are as they were before the delivery ({files}). No commit, branch or index changed.",
   "cli.task.integration.rollbackDeclined": "Nothing was rolled back.",
   "cli.task.integration.setAside": "The earlier version was kept in this hidden file: {files}. deckent does not delete it; you can delete it yourself if you do not need it.",

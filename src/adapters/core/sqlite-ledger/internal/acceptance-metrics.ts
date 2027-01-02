@@ -77,17 +77,49 @@ export function readAcceptedTaskMetrics(db: DatabaseSync, scopeId: string, after
     .all(scopeId, after, limit).map(row => ({ position: Number(row['position']), metric: parseMetricRecord(row['record']) }))
     .filter(row => row.metric.outcome.kind === 'task' && row.metric.outcome.status === 'accepted' && row.metric.identity.scopeId === scopeId);
 }
+type MetricView = {
+  allowedRuns: readonly string[] | null;
+  visible(runId: string, attemptId: string): boolean;
+  unreadable: boolean;
+  truncated: boolean;
+};
+/** Bound permission checks separately from the number of visible payloads. No wall clock in a scorecard. */
+function visiblePositions(db: DatabaseSync, scopeId: string, limit: number, view: MetricView) {
+  const positions: number[] = [], runs = view.allowedRuns;
+  const query = db.prepare(`SELECT rowid,run_id,attempt_id FROM acceptance_metrics WHERE scope_id=? AND superseded_by IS NULL
+    ${runs ? 'AND run_id IN (SELECT value FROM json_each(?))' : ''} ORDER BY rowid DESC LIMIT ?`);
+  const checkLimit = limit + limit; // One window of extra identity checks for denied outputs.
+  let checks = 0;
+  for (const row of query.iterate(scopeId, ...(runs ? [JSON.stringify(runs)] : []), checkLimit + 1)) {
+    if (++checks > checkLimit) { view.truncated = true; break; }
+    if (!view.visible(String(row.run_id), String(row.attempt_id))) continue;
+    positions.push(Number(row.rowid));
+    if (positions.length === limit) { view.truncated = true; break; }
+  }
+  return JSON.stringify(positions);
+}
 /** S8-2: the scope's current rows of every outcome kind with their record digest and the sealed `now` of the producer command (a
  * lifecycle write or an evaluation commit; anything else, or a missing receipt, is `null`), newest first up to `upTo`, or oldest first after `after`. */
-export function readCurrentMetricRows(db: DatabaseSync, scopeId: string, limit: number, range: { readonly after: number } | { readonly upTo: number | null }) {
-  const after = 'after' in range;
-  return db.prepare(`SELECT m.rowid AS position,m.record,CASE WHEN json_valid(r.command) THEN json_extract(r.command,'$.now') END AS at FROM acceptance_metrics m
+export function readCurrentMetricRows(db: DatabaseSync, scopeId: string, limit: number, range: { readonly after: number } | { readonly upTo: number | null } | { readonly view: MetricView }) {
+  const after = 'after' in range, view = 'view' in range ? range.view : null;
+  const where = view ? 'IN (SELECT value FROM json_each(?))' : after ? '>?' : '<=?';
+  const bound = after ? range.after : 'upTo' in range ? range.upTo ?? Number.MAX_SAFE_INTEGER : visiblePositions(db, scopeId, limit, range.view);
+  return db.prepare(`SELECT m.rowid AS position,m.record,m.run_id,m.task_id,m.attempt_id,m.outcome_kind,CASE WHEN json_valid(r.command) THEN json_extract(r.command,'$.now') END AS at FROM acceptance_metrics m
     LEFT JOIN run_receipts r ON r.scope_id=m.scope_id AND r.command_id=m.producer_command_id WHERE m.scope_id=? AND m.superseded_by IS NULL
-    AND m.rowid${after ? '>' : '<='}? ORDER BY m.rowid ${after ? 'ASC' : 'DESC'} LIMIT ?`)
-    .all(scopeId, after ? range.after : range.upTo ?? Number.MAX_SAFE_INTEGER, limit).map(row => {
-      const metric = parseMetricRecord(row['record']), at = row['at'];
-      return { position: Number(row['position']), digest: (JSON.parse(String(row['record'])) as { digest: string }).digest, metric,
-        atMs: typeof at === 'number' && Number.isSafeInteger(at) && at >= 0 ? at : null };
+    AND m.rowid ${where} ORDER BY m.rowid ${after ? 'ASC' : 'DESC'} LIMIT ?`)
+    .all(scopeId, bound, limit).flatMap(row => {
+      try {
+        const metric = parseMetricRecord(row.record), at = row.at;
+        if (view && (metric.identity.scopeId !== scopeId || metric.identity.runId !== row.run_id || metric.identity.attemptId !== row.attempt_id
+          || metric.identity.taskId !== row.task_id || metric.outcome.kind !== row.outcome_kind)) throw new RunStoreError('RUN_STORE_CORRUPT');
+        return [{ position: Number(row.position), digest: (JSON.parse(String(row.record)) as { digest: string }).digest, metric,
+          atMs: typeof at === 'number' && Number.isSafeInteger(at) && at >= 0 ? at : null }];
+      } catch (error) {
+        // Only the interactive view can skip a record. A signed pass must stop at corruption.
+        if (!view || !(error instanceof RunStoreError && error.code === 'RUN_STORE_CORRUPT')) throw error;
+        view.unreadable = true;
+        return [];
+      }
     });
 }
 /** Same-Run sharing requires a currently accepted Task and its exact immutable settlement digest, never mere prior use. */

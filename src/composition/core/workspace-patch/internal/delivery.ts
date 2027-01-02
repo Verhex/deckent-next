@@ -1,7 +1,7 @@
 import { resolve } from 'node:path';
 import { SystemTrustedClock, ErrorRegistry, getConfigKnownSecrets, inspectProductDirectory, loadConfig, isCodedError, type ConfigLoadOptions } from '#platform/index.js';
-import { FileArtifactStore, GitIntegrationTarget, GitIntegrationDelivery, GitWorkingTreeDelivery, removeRunBase, GitQueueTarget, GitWorkspaceBroker, LocalOsSessionAuthority, openSqliteInventoryReader, resolveGitWorkTarget, validateExecutionSupervisorProfile, attestLocalInteractiveTerminal, localPrincipalChannel } from '#adapters/index.js';
-import { assertAuthorityWitness, permitPatchStarts, workingTreeDeliveryAuthorization, workingTreeSource, deliveryDismissalEvent, refuseWorkPermitPart, declineWorkPermitPart, carriedParts, undoneByDelivered, type CarriedRefusals, deliveryRollbackEvent, workingTreeRollbackCommandSchema, WorkingTreeRollbackApplication, WorkspacePatchError, type WorkingTreeRollbackCommand, dismissedDeliveries, WorkspacePatchApplication, WorkspaceIntegrationInspection, WorkspaceDeliveryApplication, integrationDeliveryCommandSchema, type IntegrationDeliveryCommand, type EffectConfirmation } from '#engine/index.js';
+import { reversedDeliveries, FileArtifactStore, GitIntegrationTarget, GitIntegrationDelivery, GitWorkingTreeDelivery, removeRunBase, GitQueueTarget, GitWorkspaceBroker, LocalOsSessionAuthority, openSqliteInventoryReader, resolveGitWorkTarget, validateExecutionSupervisorProfile, attestLocalInteractiveTerminal, localPrincipalChannel } from '#adapters/index.js';
+import { assertAuthorityWitness, permitPatchStarts, workingTreeDeliveryAuthorization, workingTreeSource, deliveryDismissalEvent, refuseWorkPermitPart, declineWorkPermitPart, carriedParts, undoneByDelivered, type CarriedRefusals, workingTreeRollbackCommandSchema, WorkingTreeRollbackApplication, WorkspacePatchError, type WorkingTreeRollbackCommand, dismissedDeliveries, WorkspacePatchApplication, WorkspaceIntegrationInspection, WorkspaceDeliveryApplication, integrationDeliveryCommandSchema, type IntegrationDeliveryCommand, type EffectConfirmation } from '#engine/index.js';
 import { queryFailure } from '#composition/core/query-errors/index.js';
 import { openConfiguredLedger, loadConfiguredScopeContext, withScopeAudit } from '#composition/core/scoped-request/index.js';
 import type { AttemptIdentity } from '#domain/index.js';
@@ -97,13 +97,13 @@ export const inspectConfiguredDismissedDeliveries = (root: string, scopeId: stri
   .then(c => withScopeAudit(c, audit => dismissedDeliveries(audit, scopeId, limit), false, 'read')).catch((error: unknown) => { if (isCodedError(error, 'INTEGRITY_KEY_UNAVAILABLE')) return [] as ReturnType<typeof dismissedDeliveries>; throw queryFailure(error); });
 /** Local SDK/CLI producer; paths, principal, session and Git options never come from the wire. */
 export type ReferenceTarget = Readonly<{ repo: string; target: Pick<GitIntegrationDelivery, 'publicationAbsent'> }>;
-type DeliveryApplications = Readonly<{ reference: ReferenceTarget | undefined; deliver: () => WorkspaceDeliveryApplication; rollback: () => WorkingTreeRollbackApplication }>;
+type DeliveryApplications = Readonly<{ reversed: () => Promise<ReadonlySet<string>>; reference: ReferenceTarget | GitWorkingTreeDelivery | undefined; deliver: () => WorkspaceDeliveryApplication; rollback: (command: WorkingTreeRollbackCommand) => ReturnType<WorkingTreeRollbackApplication['rollback']> }>;
 async function withDelivery<T>(root: string, identity: AttemptIdentity, options: ConfigLoadOptions, confirmation: EffectConfirmation | undefined, use: (applications: DeliveryApplications) => Promise<T>, binding?: string) {
   const c = await workspacePatchContext(root, identity, options, false, 'write', true, 'create', binding);
   await c.authorization.authorizeIdentity('deliver-integration', identity, c.principal);
   if (!c.config.execution) throw ErrorRegistry.createError('EXECUTION_NOT_CONFIGURED');
   const git = { ...c.config.execution.git, ...(await resolveGitWorkTarget(resolve(root), c.config.execution, c.layout)).git, workspaceRoot: await inspectProductDirectory(c.layout, 'workspaces') };
-  const limits = { ...c.config.artifacts.patchPreview, maxBytes: c.config.artifacts.maxBytes }, candidates = (store: Parameters<typeof permitPatchStarts>[0]) => new GitIntegrationTarget(git, limits, undefined, permitPatchStarts(store, c.artifacts, limits.maxBytes, start => c.authorization.authorizeIdentity('read-output', start, c.principal)));
+  const limits = { ...c.config.artifacts.patchPreview, maxBytes: c.config.artifacts.maxBytes }, targets = c.config.execution.adoption.targets;
   const clock = new SystemTrustedClock();
   const sessions = await LocalOsSessionAuthority.create(c.principal.scopeIds, c.config.approvals.sessionTtlMs, clock);
   const store = await openConfiguredLedger(c, { migration: 'forbid', validate: validateExecutionSupervisorProfile });
@@ -112,16 +112,22 @@ async function withDelivery<T>(root: string, identity: AttemptIdentity, options:
     const inspection = new WorkspaceIntegrationInspection(store, c.artifacts, c.verifier, c.authorization, c.config.artifacts.maxBytes);
     // Mode pinning (R9n): the Run's custody, not today's config, decides whether the yes writes the files (a company deny closes that path).
     const source = (await store.loadRunWorkspaceCustody(identity.scopeId, identity.runId))?.source;
+    const starts = permitPatchStarts(store, c.artifacts, limits.maxBytes, start => c.authorization.authorizeIdentity('read-output', start, c.principal));
+    const candidate = new GitIntegrationTarget(git, limits, undefined, starts, undefined, { targets, store });
     const files = workingTreeSource(source), reference = new GitIntegrationDelivery(git);
-    const authorization = files ? workingTreeDeliveryAuthorization(c.authorization, c.policy) : c.authorization, known = getConfigKnownSecrets(c.config), writer = new GitWorkingTreeDelivery(git, limits);
-    return await use({ reference: source?.adapter.id === 'git' && source.adapter.version === 1 ? { repo: git.sourceRoot, target: reference } : undefined, deliver: () => new WorkspaceDeliveryApplication(patches, inspection, candidates(store), files ? writer : reference, store, sessions, authorization, clock, confirmation, known),
-      rollback: () => { if (!files) throw new WorkspacePatchError('PATCH_WORKING_TREE_NOT_WRITTEN'); return new WorkingTreeRollbackApplication(patches, writer, store, sessions, authorization, clock, confirmation, known); } });
+    const authorization = files ? workingTreeDeliveryAuthorization(c.authorization, c.policy) : c.authorization, known = getConfigKnownSecrets(c.config), writer = new GitWorkingTreeDelivery(git, limits, starts);
+    return await use({ reversed: async () => reversedDeliveries(await c.path(), c.config, identity), reference: files ? writer : source?.adapter.id === 'git' && source.adapter.version === 1 ? { repo: git.sourceRoot, target: reference } : undefined, deliver: () => new WorkspaceDeliveryApplication(patches, inspection, candidate, files ? writer : reference, store, sessions, authorization, clock, confirmation, known),
+      rollback: command => {
+        if (!files) throw new WorkspacePatchError('PATCH_WORKING_TREE_NOT_WRITTEN');
+        return withScopeAudit(c, audit => new WorkingTreeRollbackApplication(patches, writer, store, sessions, authorization, clock, confirmation,
+          { audit, policyRevision: c.document.revision }, known).rollback(command));
+      } });
   } finally { store.close(); }
 }
-export async function deliverWorkspaceIntegrationWithConfirmation(root: string, input: IntegrationDeliveryCommand, options: ConfigLoadOptions, confirmation?: EffectConfirmation, binding?: string, onReference?: (reference: ReferenceTarget) => void) {
-  try { const command = integrationDeliveryCommandSchema.parse(input), result = await withDelivery(root, command.identity, options, confirmation, applications => {
+export async function deliverWorkspaceIntegrationWithConfirmation(root: string, input: IntegrationDeliveryCommand, options: ConfigLoadOptions, confirmation?: EffectConfirmation, binding?: string, onReference?: (reference: ReferenceTarget | GitWorkingTreeDelivery) => void) {
+  try { const command = integrationDeliveryCommandSchema.parse(input), result = await withDelivery(root, command.identity, options, confirmation, async applications => {
       if (applications.reference) onReference?.(applications.reference);
-      return applications.deliver().deliver(command, undefined, binding !== undefined);
+      return applications.deliver().deliver(command, undefined, binding === undefined ? false : await applications.reversed());
     }, binding);
     if (result.status === 'working-tree-delivered') await releaseSettledRunBase(root, command.identity, options, command.identity.taskId);
     return result; }
@@ -130,11 +136,8 @@ export async function deliverWorkspaceIntegrationWithConfirmation(root: string, 
 /** L1c: put back the files a working-tree delivery wrote (same authority and card as that delivery); the result is sealed in the scope's audit. */
 export async function rollbackWorkingTreeDeliveryWithConfirmation(root: string, input: WorkingTreeRollbackCommand, options: ConfigLoadOptions, confirmation?: EffectConfirmation) {
   try {
-    const command = workingTreeRollbackCommandSchema.parse(input), result = await withDelivery(root, command.identity, options, confirmation, applications => applications.rollback().rollback(command));
-    const c = await loadConfiguredScopeContext(root, command.identity.scopeId, options, 'write');
-    await withScopeAudit(c, audit => audit.record(deliveryRollbackEvent({ scopeId: command.identity.scopeId, principal: c.principal, policyRevision: c.document.revision, atMs: Date.now(),
-      identity: command.identity, deliveryCommandId: command.deliveryCommandId, commandId: command.commandId, paths: result.paths.length })));
-    return result;
+    const command = workingTreeRollbackCommandSchema.parse(input);
+    return await withDelivery(root, command.identity, options, confirmation, applications => applications.rollback(command));
   } catch (error) { throw await runBoundPatchFailure(error, root, input, options); }
 }
 export const deliverConfiguredWorkspaceIntegration = (root: string, input: IntegrationDeliveryCommand, options: ConfigLoadOptions = {}) => deliverWorkspaceIntegrationWithConfirmation(root, input, options);

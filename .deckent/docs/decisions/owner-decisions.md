@@ -2364,3 +2364,8 @@ Audit findings admit no work; tests, fixes and document/state changes are separa
 and the explicit refactor host-kit globs in `arch.json`: the 23 tracked `.agents/skills/<skill>` (`claude-design-sync` retired 2026-10-18)
 - Owner 2026-12-18 — Görevleri model adına bağlama. Planlama, uygulama, inceleme ve kullanıcı yolculuğu doğrulaması ihtiyaca göre paylaşılabilir. Yetkinlik, erişim, maliyet ve ölçülmüş kapasiteye göre yöntem seç. Sabit ekip veya rol sayısı yok. Uygulayıcı kendi işine bağımsız PASS veremez. Bağımsız inceleyici, yazarın oturumundan farklı ve adayı yazmamış bir oturumdur. Kesin revizyonu ve kanıtı doğrular. Bağımsız inceleme uydurulmaz. Jev veya öz inceleme bağımsız PASS değildir. Kart denetim yöntemi `deckent-closure` içindedir. Eski model ve oturum atamaları tarihseldir.
 ```
+
+## Owner kararları — 2027-01-02: toplam satır sınırı
+
+- **Source line ceiling 200,000 → 210,000** (owner “onaylandı”, 2027-01-02). `src` reached 200,163 lines with the fixed agents package.
+  The raise is 5 %, in line with the 2026-11-11 budget decision. Only `totalSrcLines` in `arch.json` changes.

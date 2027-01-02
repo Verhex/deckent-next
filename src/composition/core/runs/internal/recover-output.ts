@@ -1,5 +1,6 @@
+import { workSecretContext } from '#composition/core/secrets/index.js';
 import { recordedExecutionSupervisor } from '#composition/core/supervisors/index.js';
-import { inspectProductDirectory, type ConfigLoadOptions } from '#platform/index.js';
+import { getConfigKnownSecrets, inspectProductDirectory, type ConfigLoadOptions } from '#platform/index.js';
 import { attemptIdentitySchema, type AttemptIdentity } from '#domain/index.js';
 import { FileArtifactStore } from '#adapters/index.js';
 import { verifiedPrincipal, authenticate, DispatchApplication, DispatchPolicyAuthorization, DispatchError, parseRetainedOutputEnvelope,
@@ -15,7 +16,8 @@ export async function recoverConfiguredAttemptOutput(projectRoot: string, input:
   options: ConfigLoadOptions = {}, firstUse: FirstUse = 'create') {
   try {
     const identity = attemptIdentitySchema.parse(input);
-    const { config, layout, principal, path } = await loadConfiguredScopeContext(projectRoot, identity.scopeId, options, 'write', undefined, undefined, firstUse);
+    const context = await loadConfiguredScopeContext(projectRoot, identity.scopeId, options, 'write', undefined, undefined, firstUse);
+    const { config, layout, principal, path } = context;
     const verifier = verifiedPrincipal(principal);
     const authorization: DispatchAuthorization & DispatchIdentityAuthorization = new DispatchPolicyAuthorization(
       contextPolicySource({ layout, config }));
@@ -29,7 +31,7 @@ export async function recoverConfiguredAttemptOutput(projectRoot: string, input:
       const artifactRoot = await inspectProductDirectory(layout, 'artifacts');
       const artifacts = new FileArtifactStore({ root: artifactRoot, maxBytes: config.artifacts.maxBytes });
       const application = new DispatchApplication(dispatchStore, recordedExecutionSupervisor(recorded, { config, layout, store, artifacts }), verifier,
-        authorization, principal.id, artifacts);
+        authorization, principal.id, artifacts, Date.now, undefined, getConfigKnownSecrets((await workSecretContext(context, options)).config));
       const recovered = await application.recoverOutput(recorded.request);
       if (!recovered.output) throw new DispatchError('DISPATCH_ARTIFACT_REQUIRED');
       const envelope = parseRetainedOutputEnvelope(await artifacts.read(identity.scopeId, recovered.output), identity);

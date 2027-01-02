@@ -1,3 +1,4 @@
+import { fileRollbacksFor } from '#surfaces/core/run-result/index.js';
 import { directoryPermissionCard } from '#surfaces/core/cli-human/index.js';
 import { withGitDeliveryPermission } from '#surfaces/core/delivery-port/index.js';
 import { queueCommand } from '#surfaces/core/delivery-queue/index.js';
@@ -42,7 +43,7 @@ function scopeLine(scope: PatchScope, locale: Locale) {
 }
 import type { TaskCommandContext } from './context.js';
 import type { ShownAcceptPatch } from '#surfaces/core/cli-terminal/index.js';
-import { changeDismissal, patchStat, resolveLatestAttempt, terminalDeliveryPort } from '#surfaces/core/delivery-port/index.js';
+import { exactReceiptId, changeDismissal, patchStat, resolveLatestAttempt, terminalDeliveryPort } from '#surfaces/core/delivery-port/index.js';
 import { acceptedLabel, notAcceptedLabel, notAcceptedNextStep, renderWorkerTranscript } from '#surfaces/core/monitor/index.js';
 /**
  * SEC-5S F1: a worker-written file body reaches the owner's terminal only through `terminalSafeText`, line by line. A carriage return
@@ -67,10 +68,20 @@ async function latestAttempt(context: TaskCommandContext, scopeId: string, runId
   return resolveLatestAttempt(context.inspectInventory!, context.root ?? process.cwd(), scopeId, runId, taskId, { env: context.env ?? process.env });
 }
 /** The run's delivered-not-adopted task (the one named, else the only one) and its delivery command, read from the Run view; a refusal names the next step. */
-async function fillDelivered(values: Map<string, string>, context: TaskCommandContext): Promise<void> {
+async function fillDelivered(values: Map<string, string>, context: TaskCommandContext, files: boolean) {
   if (!context.inspectRun) throw ErrorRegistry.createError('INVENTORY_UNAVAILABLE');
   const run = (await context.inspectRun(context.root ?? process.cwd(), runQuerySchema.parse({ schemaVersion: 1, scopeId: values.get('--scope')!, runId: values.get('--run')! }),
     { env: context.env ?? process.env })).run;
+  if (files) {
+    const matches = (run?.tasks ?? []).filter(task => !values.has('--task') || task.id === values.get('--task'))
+      .flatMap(task => fileRollbacksFor(task, values.get('--delivery-command-id')).map(row => ({ task, row })));
+    if (matches.length > 1) throw ErrorRegistry.createError('PATCH_ROLLBACK_AMBIGUOUS');
+    const match = matches[0], attempt = match?.task.resultBrief?.attemptId;
+    if (!match || !exactReceiptId(attempt) || !exactReceiptId(match.row.commandId)) throw ErrorRegistry.createError('ADOPTION_NOT_DELIVERED');
+    values.set('--task', match.task.id);
+    values.set('--delivery-command-id', match.row.commandId);
+    return attempt;
+  }
   const delivered = (run?.tasks ?? []).filter(task => task.resultBrief?.runDelivery?.state === 'delivered' && task.resultBrief.runDelivery.commandId
     && (!values.has('--task') || task.id === values.get('--task')));
   if (delivered.length !== 1) throw ErrorRegistry.createError('ADOPTION_NOT_DELIVERED');
@@ -268,7 +279,8 @@ export async function taskCommand(argv: readonly string[], context: TaskCommandC
   if (action === 'accept' || action === 'reject') return decideTask(action, values, context, json, usage, switches.has('--patch'));
   // BeUser M-25/DR2-07: `integration-adopt --scope --run [--task] --target` finds the delivered task, its attempt and delivery command itself.
   const lightAdopt = (action === 'integration-adopt' || (action === 'integration-rollback' && !values.has('--adoption-command-id'))) && !attemptId && !layoutRevision && !generation;
-  if (lightAdopt && scopeId && runId) { await fillDelivered(values, context); taskId = values.get('--task'); } // L1c: a light rollback is the files' one
+  let rollbackAttempt: string | undefined;
+  if (lightAdopt && scopeId && runId) { rollbackAttempt = await fillDelivered(values, context, action === 'integration-rollback'); taskId = values.get('--task'); } // L1c: a light rollback is the files' one
   const resolveLatest = (['patch-preview', 'transcript', 'integration-inspect', 'integration-dismiss', 'integration-restore'].includes(action) || lightAdopt) && !attemptId && !layoutRevision && !generation;
   let identity: AttemptIdentity, resolvedNotice: Readonly<{ attempt: string; generation: number; layout: string; run: string; task: string }> | undefined;
   if (action === 'inspect') {
@@ -279,7 +291,7 @@ export async function taskCommand(argv: readonly string[], context: TaskCommandC
   if (resolveLatest) {
     if (!scopeId || !runId || !taskId) throw usage(!scopeId ? '--scope' : !runId ? '--run' : '--task');
     if (!context.inspectInventory) throw ErrorRegistry.createError('INVENTORY_UNAVAILABLE');
-    identity = await latestAttempt(context, scopeId, runId, taskId);
+    identity = await resolveLatestAttempt(context.inspectInventory, context.root ?? process.cwd(), scopeId, runId, taskId, { env: context.env ?? process.env }, rollbackAttempt);
     resolvedNotice = { attempt: identity.attemptId, generation: identity.generation, layout: identity.layoutRevision, run: runId, task: taskId };
   } else {
     if (!scopeId || !runId || !taskId || !attemptId || !layoutRevision || !generation || !/^[1-9][0-9]*$/.test(generation)
@@ -353,8 +365,11 @@ export async function taskCommand(argv: readonly string[], context: TaskCommandC
       if (!context.rollbackWorkingTreeDelivery) throw ErrorRegistry.createError('INVENTORY_UNAVAILABLE');
       const back = await context.rollbackWorkingTreeDelivery(context.root ?? process.cwd(), { schemaVersion: 1, commandId, identity, deliveryCommandId }, options).catch(declined);
       if (typeof back === 'number') return back;
-      emit(back, { ...sinks,
-        render: data => [t('cli.task.integration.filesRolledBack', { count: data.paths.length, files: data.paths.join(', ') }, locale), ...data.setAside?.length ? [t('cli.task.integration.setAside', { files: data.setAside.join(', ') }, locale)] : []].join('\n') }); return;
+      const { history, ...receipt } = back;
+      emit(receipt, { ...sinks,
+        render: data => history === 'replayed' ? t('cli.task.integration.rollbackReceipt', { command: commandId }, locale)
+          : history === 'sealed' ? t('cli.task.integration.rollbackSealed', {}, locale)
+          : [t('cli.task.integration.filesRolledBack', { count: data.paths.length, files: data.paths.join(', ') }, locale), ...data.setAside?.length ? [t('cli.task.integration.setAside', { files: data.setAside.join(', ') }, locale)] : []].join('\n') }); return;
     }
     if (!adoptionCommandId) throw usage('--adoption-command-id');
     if (!context.rollbackWorkspaceIntegration) throw ErrorRegistry.createError('INVENTORY_UNAVAILABLE');

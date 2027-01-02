@@ -1,9 +1,10 @@
+import { proposalRunGraph } from './review-plan.js';
 import { approvalSubject, samePrincipalRef, resolveTaskWorkClass, encodeCommandProjection, isAiPrincipal, type ApprovalRecord, type ModelInvocationBillingAxis, type ProposalPermission, type RecordedTaskAgent, type RunProposal, type RunProposalBinding, type RunWorkPermit, type VerifiedPrincipal, type WorkClassRegistry } from '#domain/index.js';
 import { DeckentError, ErrorRegistry, isUnconfirmedAdmission, isUnconfirmedOutcome, type TrustedClock } from '#platform/index.js';
 import { authenticate, type PrincipalVerifier } from '#engine/core/authentication/index.js';
 import type { ProviderSpendCheckpoint } from '#engine/core/provider-spend/index.js';
 import { workerCliFact, WorkerModelAdmissionError, type WorkerAdmissionWarning } from '#engine/core/model-activation/index.js';
-import { recordedCliWarnings, RunAdmissionApplication, RunCreationAuthority, systemOrderedGraph, type BoundRunAdmission, type RunAuthorization, type RunView } from '#engine/core/runs/index.js';
+import { recordedCliWarnings, RunAdmissionApplication, RunCreationAuthority, type BoundRunAdmission, type RunAuthorization, type RunView } from '#engine/core/runs/index.js';
 import { isRunIntent, proposalIdentity, parseRunProposal, runProposalDigest, runProposalQuerySchema, type RunProposalQuery, type RunProposalRecord, type RunProposalStore, type RunIntentRecord } from './proposal-contract.js';
 import { intentResult, type RunPlanningResult } from './intent-application.js';
 import { stableRunProposalBasis, unrecognisedRunProposalPermissions, validateRunProposal } from './proposal-validation.js';
@@ -13,6 +14,7 @@ import { stableRunProposalBasis, unrecognisedRunProposalPermissions, validateRun
   loadBudget(scopeId: string, principal: VerifiedPrincipal): Promise<ProviderSpendCheckpoint | Readonly<{ checkpoint: ProviderSpendCheckpoint | null; source?: 'configured' }> | null>;
   classifySpending?(proposal: RunProposal, pending?: NonNullable<RunProposalRecord['approval']>['workerCli']): Promise<Readonly<{ semantics: 'metered' | 'not-metered'; digest: string }>>;
   verifyIntent?(proposal: RunProposal, intent: RunIntentRecord): Promise<void>;
+  deliveryTargetRefusal?(target: NonNullable<RunProposal['delivery']>['target']): string | null;
   verifySource(proposal: RunProposal, principal: VerifiedPrincipal): Promise<void>;
   /** Owner 373: the limits of this job's permit, computed by the system once the admission basis is known; absent or null = none. */
   permit?(proposal: RunProposal, binding: RunProposalBinding, now: number): Promise<RunWorkPermit | NonNullable<RunProposalBinding['permitOmitted']> | null>;
@@ -63,11 +65,6 @@ const result = (registry: WorkClassRegistry | undefined, proposal: RunProposalRe
     ...(recorded.length && { recorded }),
     ...(unrecognised.length ? { unrecognisedPermissions: unrecognised } : {}) });
 };
-/** The graph a proposal's Run is admitted with: the author's graph plus the system order edges (one definition for admission and store). */
-export const proposalRunGraph = (graph: RunProposal['graph']) => {
-  try { return systemOrderedGraph(graph); }
-  catch { throw ErrorRegistry.createError('RUN_PROPOSAL_GRAPH_INVALID', { params: { reason: 'TASK_GRAPH_INVALID' } }); }
-};
 /** A registered refusal. Unknown I/O, store and commit outcomes cannot be laundered into a rejection or a safe retry claim. */
 export const isDefiniteRefusal = (code: string): boolean => ErrorRegistry.has(code) && !isUnconfirmedAdmission(code)
   && !isUnconfirmedOutcome(code) && !code.startsWith('ATTEMPT_STORE_') && !code.startsWith('AUDIT_');
@@ -76,6 +73,8 @@ export class RunProposalApplication {
   constructor(private readonly store: RunProposalStore, private readonly verifier: PrincipalVerifier, private readonly authority: RunCreationAuthority,
     private readonly runs: RunAdmissionApplication, private readonly context: RunProposalContext) {}
   private async validate(proposal: RunProposal, principal: VerifiedPrincipal, now: number, pending?: NonNullable<RunProposalRecord['approval']>['workerCli']) {
+    const refusal = proposal.delivery && this.context.deliveryTargetRefusal?.(proposal.delivery.target);
+    if (refusal) throw ErrorRegistry.createError(refusal);
     const spending = await this.context.classifySpending?.(proposal, pending);
     const loaded = spending?.semantics === 'not-metered' ? null : await this.context.loadBudget(proposal.scopeId, principal);
     const snapshot = loaded && 'checkpoint' in loaded ? loaded : { checkpoint: loaded };
@@ -88,16 +87,27 @@ export class RunProposalApplication {
     // D2b: only a verified human grants a delivery intent; an MCP/AI or workload proposer never obtains one (it is also never standing).
     if (proposal.delivery && isAiPrincipal(principal)) throw ErrorRegistry.createError('DELIVERY_INTENT_NOT_ADMITTED');
     const digest = runProposalDigest(proposal);
+    const loaded = await this.store.loadProposal(proposal.scopeId, proposal.commandId);
+    const enabled = this.context.registry?.bindings.some(row => row.kind === 'independent-review' && row.classId === 'review') === true;
+    const graph = proposalRunGraph(proposal.graph, loaded && !isRunIntent(loaded) ? loaded.binding.admission?.agents : enabled);
+    const planned = graph.tasks.length === proposal.graph.tasks.length ? proposal : { ...proposal, graph };
     // The proposal keeps the author's graph (its digest and any model source check); the admitted command carries the system edges.
     const command: BoundRunAdmission = { schemaVersion: 1, commandId: proposal.commandId, scopeId: proposal.scopeId, runId: proposal.runId,
-      graph: proposalRunGraph(proposal.graph), proposal: { schemaVersion: 1, proposalId: proposal.proposalId, digest,
+      graph, proposal: { schemaVersion: 1, proposalId: proposal.proposalId, digest,
         budgetCeiling: proposal.budgetCeiling, requiredPermissions: proposal.requiredPermissions, ...(proposal.delivery ? { delivery: { ...proposal.delivery, grantedBy: actor } } : {}), admission: null } };
     // One Run-create policy evaluation. Proposal does not create a second decision/approval owner.
-    const evaluation = { ...await this.authority.evaluate(command, principal),
+    const verdict = await this.authority.evaluate(command, principal).catch(async error => {
+      // A value in the recorded plan became a configured secret after its card opened: the plan ends as refused, it never stays pending.
+      if (codeOf(error) !== 'WORK_TEXT_SECRET_REFUSED' || !loaded || isRunIntent(loaded) || loaded.digest !== digest
+        || loaded.status === 'accepted' || await this.runs.hasReceipt(proposal.scopeId, proposal.commandId)) throw error;
+      return ['rejected', 'parked'].includes(loaded.status) ? loaded : this.store.transitionProposal(loaded, { ...loaded, revision: loaded.revision + 1, status: 'rejected',
+        reason: proposal.source.kind === 'model' ? 'RUN_PROPOSAL_SOURCE_INVALID' : 'WORK_TEXT_SECRET_REFUSED', authority: null, approval: null });
+    });
+    if ('status' in verdict) { if (isRunIntent(verdict)) throw ErrorRegistry.createError('RUN_PROPOSAL_COMMAND_CONFLICT'); return result(this.context.registry, verdict); }
+    const evaluation = { ...verdict,
       workUnchanged: () => this.store.workUnchanged(proposal.scopeId),
       previousWork: (seen: (member: string) => boolean) => this.store.previousWork(proposal.scopeId, proposal.commandId,
         proposal.source.kind === 'model' ? proposal.source.contribution?.inputSummary : undefined, seen) };
-    const loaded = await this.store.loadProposal(proposal.scopeId, proposal.commandId);
     const origin = loaded && isRunIntent(loaded) ? loaded : null;
     if (origin) {
       if (origin.status !== 'starting' || !this.context.verifyIntent) throw ErrorRegistry.createError('RUN_PROPOSAL_COMMAND_CONFLICT');
@@ -117,8 +127,8 @@ export class RunProposalApplication {
         status: 'recorded', binding: command.proposal!, reason: null, approval: null, authority: null };
       try {
         await this.context.verifySource(proposal, principal);
-        const admission = await this.validate(proposal, principal, record.recordedAt);
-        const caller = await this.context.origin?.(), binding = { ...record.binding, ...(caller ? { origin: caller } : {}), admission }, permit = await this.context.permit?.(proposal, binding, record.recordedAt);
+        const admission = await this.validate(planned, principal, record.recordedAt);
+        const caller = await this.context.origin?.(), binding = { ...record.binding, ...(caller ? { origin: caller } : {}), admission }, permit = await this.context.permit?.(planned, binding, record.recordedAt);
         record = { ...record, binding: typeof permit === 'string' ? { ...binding, permitOmitted: permit } : permit ? { ...binding, permit } : binding };
       } catch (error) {
         const code = codeOf(error); if (!code || !ErrorRegistry.has(code) || isUnconfirmedOutcome(code)) throw error;
@@ -149,7 +159,7 @@ export class RunProposalApplication {
         // Older pending cards have no observation. Never replace it with a measurement made on replay.
         const pending = record.approval && this.authority.isPending(bound, principal, evaluation, record.approval.approvalId)
           ? record.approval.workerCli ?? [] : undefined;
-        const current = await this.validate(proposal, principal, record.recordedAt, pending);
+        const current = await this.validate(planned, principal, record.recordedAt, pending);
         if (encodeCommandProjection('proposal-basis', stableRunProposalBasis(current)) !== encodeCommandProjection('proposal-basis', stableRunProposalBasis(record.binding.admission))) {
           throw ErrorRegistry.createError('RUN_PROPOSAL_BASIS_STALE');
         }

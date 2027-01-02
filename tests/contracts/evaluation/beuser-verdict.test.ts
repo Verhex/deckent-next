@@ -3,6 +3,10 @@ import { beuserBindingSchema } from '#domain/core/beuser/index.js';
 import { BEUSER_EVALUATOR, beuserDigest, beuserParametersSchema, evaluateBeuserEvidence, validateInstalledCriterion, installedEvaluatorParameters,
   createInstalledTerminalEvaluator, type BeuserEvidence } from '#capabilities/core/evaluation-evidence/index.js';
 import { createBeuserReport } from '#engine/core/beuser-evidence/index.js';
+import { dispatchRecordSchema } from '#engine/core/dispatch/index.js';
+import { readBeuserDispatchEvidence } from '#engine/core/task-evaluation/index.js';
+import { sha256 } from '#platform/index.js';
+import { custodyProfile } from '../support/custody.js';
 
 const binding = beuserBindingSchema.parse({ schemaVersion: 1, identity: { scopeId: 's', runId: 'r', taskId: 't', attemptId: 'a', layoutRevision: 'l', generation: 1 },
   candidate: { adapter: 'record', version: 'v1', evidenceRef: 'candidate', stateDigest: 'a'.repeat(64), environmentDigest: 'b'.repeat(64) },
@@ -26,6 +30,26 @@ function changedSummary(input: BeuserEvidence, patch: Record<string, string>) {
   const row = input.readbacks[0]!, summary = { ...row.summary, ...patch }, text = JSON.stringify(summary);
   return { ...input, readbacks: [{ ...row, summary }], transcript: [{ ...input.transcript[0], entry: { ...input.transcript[0]!.entry, digest: beuserDigest(text) }, text }] };
 }
+it('withholds retained evidence with a credential at the start of a transcript line', async () => {
+  const receipt = (bytes: Buffer) => ({ schemaVersion: 1, scopeId: 's', digest: sha256(bytes), byteLength: bytes.length });
+  const producer = { owner: parameters.producer.owner, profileDigest: beuserDigest(custodyProfile) };
+  const read = (text: string, interrupted = false) => {
+    const data = evidence(), entry = { ...data.transcript[0]!.entry, digest: beuserDigest(text) };
+    const bytes = Buffer.from(JSON.stringify({ ...data, transcript: [{ entry, text }] }));
+    const output = Buffer.from(JSON.stringify({ schemaVersion: 1, identity: binding.identity, completeness: 'complete', stdout: '', stderr: '',
+      files: [{ name: parameters.fileName, status: 'collected', receipt: receipt(bytes) }] }));
+    const dispatch = dispatchRecordSchema.parse({ schemaVersion: 2, owner: producer.owner, profile: custodyProfile, launch: 'granted',
+      request: { protocolVersion: 1, identity: binding.identity, workspace: '/work', argv: ['task'] }, output: receipt(output),
+      grant: { generation: 1, grantedAt: 1, principal: { id: 'user', issuer: 'test', subject: 'user' } },
+      terminal: { handle: 'h', exitCode: 0, interrupted } });
+    return readBeuserDispatchEvidence(dispatch, { ...parameters, producer }, { async read(_, ref) {
+      return ref.digest === dispatch.output!.digest ? output : bytes;
+    } }, { maxTotalBytes: 8192, maxEvidenceItems: 2 });
+  };
+  expect(await read('line\nordinary')).not.toBeNull();
+  expect(await read('line\nordinary', true)).toBeNull();
+  expect(await read('line\ngh' + 'p_fixture') === null).toBe(true);
+});
 it('registers strict installed validation without changing criterion types or adoption strength', () => {
   const criterion = { id: 'c', version: 1, description: 'Read durable result', evaluator: { id: 'beuser', version: 1 }, parameters };
   expect(() => validateInstalledCriterion(BEUSER_EVALUATOR, criterion)).not.toThrow();

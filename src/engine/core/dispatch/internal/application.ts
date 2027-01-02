@@ -1,3 +1,4 @@
+import type { KnownSecretSnapshot } from '#platform/index.js';
 import type { ArtifactStore } from '#capabilities/index.js';
 import { retainOutput, retainRecoveredOutput, verifyRetainedOutput } from './output.js';
 import { type Policy, identitySchema, type CorePolicyAction, type AttemptIdentity, type VerifiedPrincipal } from '#domain/index.js';
@@ -24,7 +25,7 @@ export class DispatchApplication {
   acquiredClaim(): boolean { return this.acquired; }
   constructor(private readonly store: DispatchStore, private readonly supervisor: ExecutionSupervisor & SupervisorProfileSource,
     private readonly verifier: PrincipalVerifier, private readonly authorization: DispatchAuthorization, owner: string, private readonly artifacts: ArtifactStore,
-    private readonly now: () => number = Date.now, private readonly resources?: ResourceExecutionObserver) {
+    private readonly now: () => number = Date.now, private readonly resources?: ResourceExecutionObserver, private readonly known?: KnownSecretSnapshot) {
     this.owner = identitySchema.parse(owner);
   }
   private async admit(action: CorePolicyAction<'attempt'>, input: unknown, credential: unknown) {
@@ -60,7 +61,7 @@ export class DispatchApplication {
     finally { observation?.stop(); }
     if (result.worker) await this.store.retainDispatchWorker?.(claim, result.worker);
     if (result.result.kind !== 'exited') return Object.freeze({ kind: 'unresolved', record: grant.record });
-    const output = await retainOutput(this.artifacts, request, result, await this.supervisor.collectOutputFiles?.(request) ?? []);
+    const output = await retainOutput(this.artifacts, request, result, await this.supervisor.collectOutputFiles?.(request) ?? [], this.known);
     await this.store.retainDispatchOutput(claim, output);
     const record = await this.finishDispatch(claim, { handle: result.handle, ...(result.container ? { container: result.container } : {}), exitCode: result.result.exitCode, ...(result.result.signal === undefined ? {} : { signal: result.result.signal }), interrupted: result.interrupted,
       ...(result.failureCode ? { failureCode: result.failureCode } : {}),
@@ -107,7 +108,7 @@ export class DispatchApplication {
     if (!current?.terminal) throw new DispatchError('DISPATCH_NOT_ADMITTED');
     if (current.output) return current;
     const output = sandboxOutputSchema.parse(await this.supervisor.recoverOutput(request));
-    const receipt = await retainRecoveredOutput(this.artifacts, request, { stdout: output.stdout, stderr: output.stderr }, await this.supervisor.collectOutputFiles?.(request) ?? []);
+    const receipt = await retainRecoveredOutput(this.artifacts, request, { stdout: output.stdout, stderr: output.stderr }, await this.supervisor.collectOutputFiles?.(request) ?? [], this.known);
     return this.store.retainDispatchOutput({ request, owner: current.owner }, receipt);
   }
   async release(input: unknown, credential?: unknown): Promise<'removed' | 'absent' | void> {

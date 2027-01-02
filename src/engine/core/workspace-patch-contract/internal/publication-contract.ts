@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { artifactReceiptSchema } from '#capabilities/index.js';
 import type { IntegrationCommitMetadata } from './commit-metadata.js';
 import type { WorkspacePatch } from './contract.js';
-import type { IntegrationManifest } from './integration-contract.js';
+import type { IntegrationManifest, IntegrationObservation } from './integration-contract.js';
 export const integrationDeliveryCommandSchema = z.strictObject({ schemaVersion: z.literal(1), commandId: clientCommandIdSchema,
   identity: attemptIdentitySchema, integrationCommandId: identitySchema }).readonly();
 export type IntegrationDeliveryCommand = z.infer<typeof integrationDeliveryCommandSchema>;
@@ -21,7 +21,7 @@ export interface IntegrationDeliveryRecord { readonly intent: IntegrationDeliver
 export interface IntegrationDeliveryStore {
   loadRun(scopeId: string, runId: string): Promise<RunSnapshot | null>;
   loadDelivery(command: IntegrationDeliveryCommand): Promise<IntegrationDeliveryRecord | null>;
-  claimDelivery(intent: IntegrationDeliveryIntent, first?: boolean): Promise<IntegrationDeliveryRecord>;
+  claimDelivery(intent: IntegrationDeliveryIntent, first?: boolean | ReadonlySet<string>): Promise<IntegrationDeliveryRecord>;
   finishDelivery(intent: IntegrationDeliveryIntent): Promise<IntegrationDeliveryRecord>;
 }
 export interface IntegrationDeliveryTarget {
@@ -30,6 +30,8 @@ export interface IntegrationDeliveryTarget {
   plan(command: IntegrationDeliveryCommand, manifest: IntegrationManifest, patch: WorkspacePatch, metadata: IntegrationCommitMetadata): Promise<IntegrationDeliveryPlan>;
   /** Personal reference publication excludes recovery of the same plan until the publisher settles or exits. */
   lockPublication?(plan: IntegrationDeliveryPlan): Promise<{ release(): void }>;
+  /** Reconcile a previously authorized writer under its own lock. Never start or complete a missing write. */
+  recoverPublication?(plan: IntegrationDeliveryPlan, patch: WorkspacePatch): Promise<void>;
   delivered(plan: IntegrationDeliveryPlan): Promise<boolean>;
-  publish(plan: IntegrationDeliveryPlan, manifest: IntegrationManifest, patch: WorkspacePatch): Promise<readonly string[] | void>; // working-tree: the files set aside (R1, Astra 3017)
+  publish(plan: IntegrationDeliveryPlan, manifest: IntegrationManifest, patch: WorkspacePatch, observation?: IntegrationObservation): Promise<readonly string[] | void>; // working-tree: the files set aside (R1, Astra 3017)
 }

@@ -1,5 +1,5 @@
 import type { DatabaseSync } from 'node:sqlite';
-import { sameAttemptIdentity, TaskEvaluationError, operationEvidenceBindingSchema, attemptIdentitySchema,
+import { reviewSource, sameAttemptIdentity, TaskEvaluationError, operationEvidenceBindingSchema, attemptIdentitySchema,
   type AttemptIdentity, type TaskEvaluation, type RunSnapshot } from '#domain/index.js';
 import { readAcceptedOperationSettlements } from '#adapters/core/sqlite-ledger/index.js';
 import { workerEventLogSchema, sealedWorkerEventLog, bindUsedOperationEvidence, selectEvaluationEffectEvidence, assertEvaluationEffectEvidence, assertEvaluationDigestEvidence } from '#engine/index.js';
@@ -41,6 +41,16 @@ export function assertEvaluationDigests(db: DatabaseSync, evaluation: TaskEvalua
     const compensation = record?.state === 'settled' && record.intent.descriptor.compensation
       ? effects.readCompensation(evaluation.identity.scopeId, reference.commandId) : null;
     assertEvaluationEffectEvidence(row, reference, dispatch, principal, record, compensation, acceptedSettlements);
+  }
+  const review = reviewSource(run, evaluation.identity.taskId);
+  if (review) {
+    const criterion = evaluation.criteria[0]!, refs = criterion.evidenceReferences;
+    if (criterion.verdict === 'pass' || refs?.length) {
+      const source = readRunBoundDispatch(db, review.author.identity).dispatch;
+      const reference = (id: string) => refs?.find(row => row.id === id)?.digest;
+      if (!source?.output || source.output.digest !== reference('reviewed-output') || source.patch?.digest !== reference('reviewed-patch')
+        || dispatch?.terminal?.exitCode !== 0 || dispatch.terminal.interrupted !== false) throw new TaskEvaluationError('TASK_EVALUATION_STALE');
+    }
   }
   assertEvaluationDigestEvidence(evaluation, current);
 }

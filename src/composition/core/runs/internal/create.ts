@@ -1,7 +1,8 @@
+import { workSecretContext } from '#composition/core/secrets/index.js';
 import { isDeepStrictEqual } from 'node:util';
 import { resolve } from 'node:path';
-import { validateInstalledCriterion } from '#capabilities/index.js';
-import { sha256, ErrorRegistry, prepareProductDirectory, type ConfigLoadOptions } from '#platform/index.js';
+import { assertWorkGraph, validateInstalledCriterion } from '#capabilities/index.js';
+import { getConfigKnownSecrets, sha256, ErrorRegistry, prepareProductDirectory, type ConfigLoadOptions } from '#platform/index.js';
 import { isNativeCliWorkerProfile, bindSiwcWorker, nativeWorkerEffortCapability, bindNativeWorkerEffort, assertNativeWorkerBinding, compileNativeCodingWorkInput, isNativeCodingTemplate, nativeCodingRefusalCode, openSqliteInventoryReader, openSqliteModelCatalogReader, GitIntegrationDelivery, GitRunWorkspaceProvider, GitWorkspaceBroker, resolveGitWorkTarget, selectWorkTarget, nativeDockerSubscriptionRefusal } from '#adapters/index.js';
 import { recordedCliWarnings, deliveryVerificationGraph, deliveryVerificationPlan, verifiedPrincipal, runAdmissionStorePerCall, createRunAdmissionContext, RunAdmissionApplication, runAdmissionSchema, runDeliveryAdmissionSchema, executionResourceAuthorization, authorizeWorkTargetUse,
   assertDockerResourceCeiling, DispatchPolicyAuthorization, pinRunToDelivery, type WorkerAdmissionWarning, type RunAdmission, type RunDeliveryAdmission, type RunWorkspaceCustody } from '#engine/index.js';
@@ -20,9 +21,10 @@ import { nativeWorkerAdmission, workerVersions } from './native-worker.js';
 import { nativeInputAdmission } from './native-inputs.js';
 type ScopeContext = Awaited<ReturnType<typeof loadConfiguredScopeContext>>;
 export async function withConfiguredRunAdmission<T>(projectRoot: string, context: ScopeContext, options: ConfigLoadOptions,
-  work: (app: RunAdmissionApplication, authority: import('#engine/index.js').RunCreationAuthority, warnings: (run: Pick<import('#engine/index.js').RunView, 'tasks'>) => readonly WorkerAdmissionWarning[], agents: ReturnType<typeof configuredAgentSelection>, versions: ReturnType<typeof workerVersions>) => Promise<T>,
+  work: (app: RunAdmissionApplication, authority: import('#engine/index.js').RunCreationAuthority, warnings: (run: Pick<import('#engine/index.js').RunView, 'tasks'>) => readonly WorkerAdmissionWarning[], agents: ReturnType<typeof configuredAgentSelection>, versions: ReturnType<typeof workerVersions>, known: ReturnType<typeof getConfigKnownSecrets>) => Promise<T>,
   validateProfile?: (profile: import('#domain/index.js').ExecutionProfileDefinition) => undefined,
   agentUses: readonly TaskAgentUse[] = [], verificationFor?: string) {
+  context = await workSecretContext(context, options);
   const session = runProgressionSession(), versions = workerVersions(projectRoot, options); let sessionPin: RunSessionPin | undefined;
   let warnings: readonly WorkerAdmissionWarning[] = [], compiled = false;
   const { config, layout, document, principal, path } = context, instructions = await readWorkerInstructions(projectRoot, config, options);
@@ -64,12 +66,16 @@ export async function withConfiguredRunAdmission<T>(projectRoot: string, context
       } } : {}) });
   // A withheld snapshot is reported only when this admission compiled a worker prompt; a replay or a template-free Run says nothing.
   return work(app, authority, run => [...(compiled && instructions.withheld ? [instructions.withheld] : []), ...warnings,
-    ...recordedCliWarnings(run.tasks.map(task => task.taskBrief?.workerCli)), ...memory.warnings()], agents, versions);
+    ...recordedCliWarnings(run.tasks.map(task => task.taskBrief?.workerCli)), ...memory.warnings()], agents, versions, getConfigKnownSecrets(config));
   }, record => { if (sessionPin) session?.[record.status === 'decided' ? 'decision' : 'request'](sessionPin, record); }); // decided at once = a start inside a standing limit (owner 375)
 }
+// Check before first-use registration with the same authenticated configuration the authority will use.
+export const loadRunAdmissionContext = (root: string, command: Pick<RunAdmission, 'scopeId' | 'graph'>, options: ConfigLoadOptions) =>
+  loadConfiguredScopeContext(root, command.scopeId, options, 'write', undefined, undefined, 'create',
+    config => assertWorkGraph(command.graph, getConfigKnownSecrets(config)));
 async function admitConfiguredRun(projectRoot: string, command: RunAdmission, options: ConfigLoadOptions,
   pin?: (context: ScopeContext, replay: boolean) => Promise<RunWorkspaceCustody>, deliveryCommandId?: string) {
-  const context = await loadConfiguredScopeContext(projectRoot, command.scopeId, options, 'write');
+  const context = await loadRunAdmissionContext(projectRoot, command, options);
   // Only a delivery-pinned, exact check gets the display link. Ordinary graphs can also have a task called "verify".
   const plan = deliveryCommandId && !command.branch && deliveryVerificationPlan(context.config);
   const check = plan && !plan.needsApproval ? runAdmissionSchema.shape.graph.safeParse(deliveryVerificationGraph(context.config)).data : undefined;

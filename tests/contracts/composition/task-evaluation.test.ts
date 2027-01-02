@@ -1,3 +1,4 @@
+import { setProjectSecret } from '#composition/core/secrets/index.js';
 import { expectRecordedEvaluation } from '../support/run-cost-observation.js';
 import { DatabaseSync } from 'node:sqlite';
 import { execFileSync } from 'node:child_process';
@@ -529,6 +530,38 @@ async function verifyExitScenario(mode: ExitScenario) {
     }
   }
 }
+
+it.skipIf(process.platform !== 'linux')('hides the report during a broken declaration and automatically evaluates it after repair', async () => {
+  const report = { schemaVersion: 1, kind: 'native-worker-report', status: 'reported', report: { schemaVersion: 1,
+    summary: 'private claim', changedFiles: [], checks: [], openIssues: ['private issue'],
+    review: { verdict: 'revise', outputDigest: 'a'.repeat(64), reason: 'private reason' } } };
+  const { project, data, options } = await fixture(0, [0], JSON.stringify(report), false, false, undefined, false, 'other');
+  const path = join(data, 'policy.json'), policy = JSON.parse(await readFile(path, 'utf8'));
+  policy.grants.push({ id: 'set', effect: 'allow', actions: ['set'], scopes: ['s'], principals: policy.grants[0].principals, resource: { kind: 'secret', ids: 'all' } });
+  await writeFile(path, JSON.stringify(policy));
+  await setProjectSecret(project, 's', 'OWN_KEY', 'synthetic-value', options, { attest: async () => true });
+  const read = async () => (await inspectRun(project, { schemaVersion: 1, scopeId: 's', runId: 'r' }, options)).run!;
+  const deck = join(project, '.deck');
+  await writeFile(deck, 'invalid');
+  const controller = new AbortController(), errors: string[] = [];
+  const loop = await prepareConfiguredRunRuntime(project, { onError(_query, error) { errors.push(error.code); } },
+    async () => { throw new Error('Unexpected execution'); }, options);
+  const running = loop.run(controller.signal);
+  try {
+    await expect.poll(() => errors.length, { timeout: hostBound(5000) }).toBeGreaterThan(2);
+    expect(new Set(errors)).toEqual(new Set(['DECK_FILE_INVALID']));
+    const blocked = await read();
+    expect(blocked).toMatchObject({ workTextHidden: 'deck', state: { kind: 'running' }, tasks: [{ resultBrief: {
+      report: { report: { summary: '[REDACTED]', review: { reason: '[REDACTED]' } } } } }] });
+    expect(JSON.stringify(blocked)).not.toContain('private ');
+    const monitor = (await inspectMonitor(project, options)).installs[0]!;
+    expect(monitor.diagnostics).toContain('work-text-hidden:deck');
+    expect(JSON.stringify(monitor)).not.toContain('private ');
+    await writeFile(deck, 'DECK_FORMAT=1\nOWN_KEY=project\n');
+    await expect.poll(async () => (await read()).state.kind, { timeout: hostBound(5000) }).toBe('terminal');
+    expect((await read()).tasks[0]!.resultBrief!.report).toEqual(report);
+  } finally { controller.abort(); await running; }
+}, 30000);
 
 describe.skipIf(process.platform === 'win32')('configured evaluation reply authority', () => {
   it.each(['a', 'a2'])('filters every receipt by producer authority with only %s allowed, through inspect/evaluate/monitor/replay/revoke', async allowed => {

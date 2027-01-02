@@ -4,8 +4,8 @@ import { acceptanceEvidenceText, runTitle } from '#surfaces/core/cli-human/index
 import { poolDriftLine, poolWaitLine } from '#surfaces/core/cli-admin/index.js';
 import type { RunView } from '#engine/index.js';
 import { hasLiveWork } from '#domain/index.js';
-import { renderRunObservation, exitEvidenceText, acceptedLabel, briefQualifiesAcceptance, notAcceptedLabel, notAcceptedNextStep, quotaWaitText, quotaAskLines, renderAcceptanceLine, renderBriefLines, renderCostSummary, renderGraphSummaryLines, renderTaskAgentLines, renderWorkerModelLine, workerEndLines } from '#surfaces/core/monitor/index.js';
-import { runExitLines, runExitParams, workerCheckGuidance, restartWaitText, runProgressionLines, runHoldNextText, runHoldReasonText } from '#surfaces/core/recovery-text/index.js';
+import { authorReviewLines, revisionRequest, renderRunObservation, exitEvidenceText, acceptedLabel, briefQualifiesAcceptance, notAcceptedLabel, notAcceptedNextStep, quotaWaitText, quotaAskLines, renderAcceptanceLine, renderBriefLines, renderCostSummary, renderGraphSummaryLines, renderTaskAgentLines, renderWorkerModelLine, workerEndLines } from '#surfaces/core/monitor/index.js';
+import { runExitLines, runExitParams, workerCheckGuidance, restartWaitText, runProgressionLines, workTextLines, runHoldNextText, runHoldReasonText } from '#surfaces/core/recovery-text/index.js';
 import { budgetNoticeText } from '#surfaces/core/run-planning/index.js';
 import { runStateWord, shownId } from './run-human.js';
 import { runHoldsUnknownAttempt, runNeedsClose } from '#surfaces/core/terminal-ledger/index.js';
@@ -52,12 +52,25 @@ function exclusionLines(exclusions: Exclusions, locale: Locale, verbose: boolean
 const unresolvedRecoveryText = (mode: RunView['recoveryMode'], locale: Locale) => mode === 'live' ? t('recovery.unresolved.live', {}, locale)
   : mode === 'shadow' ? t('recovery.unresolved.shadow', {}, locale) : t('recovery.unresolved.off', {}, locale);
 const clip = (text: string, max: number) => text.length > max ? `${text.slice(0, max - 1)}…` : text;
+function reviewLines(run: RunView, task: TaskView, locale: Locale) {
+  if (!task.acceptance?.review) return authorReviewLines(run, task, locale);
+  const { authorId, corrections, maxCorrections } = task.acceptance.review;
+  const lines = [t('agent.review.count', { author: terminalSafeText(authorId), count: corrections, limit: maxCorrections }, locale)];
+  if (task.acceptance.review.localCli && !revisionRequest(task.acceptance) && !['accepted', 'cancelled', 'failed', 'skipped'].includes(task.phase)) lines.push(t('agent.review.localCli', {}, locale));
+  if (task.acceptance.review.sameModel) lines.push(t('agent.review.sameModel', {}, locale));
+  if (task.phase === 'pending' && corrections) lines.push(t('agent.review.returned', {}, locale));
+  if (task.phase === 'awaiting-decision' && task.decision?.reason !== 'needs-input') {
+    if (!revisionRequest(task.acceptance)) lines.push(t('agent.review.hold', {}, locale));
+  }
+  return lines;
+}
 function taskLines(run: RunView, task: TaskView, models: InspectData['models'], locale: Locale, verbose: boolean, approvals: readonly ApprovalLeft[]): string[] {
-  const brief = renderBriefLines(task.taskBrief, task.resultBrief, locale, { scope: run.scopeId, run: run.runId, task: task.id });
+  const brief = renderBriefLines(task.taskBrief, task.resultBrief, locale, { scope: run.scopeId, run: run.runId, task: task.id }, task.acceptance);
   // With a result, the brief's last line is its delivery line: it closes the task block (request → result → acceptance evidence → delivery).
   const delivery = task.resultBrief ? brief.splice(-1) : [];
   return [t('cli.run.inspect.task', { task: task.id, kind: task.kind }, locale), ...brief,
     t('cli.run.inspect.stateLabel', { phase: acceptedLabel(task, locale) ?? phaseText(task.phase, locale) }, locale),
+    ...reviewLines(run, task, locale),
     ...(task.phase === 'failed' ? approvals.filter(row => row.taskId === task.id).map(row => { const approval = verbose ? row.approvalId : shownId(row.approvalId);
       // A5 #14: a denied call names itself; the worker's claims above may report it as a passed check, but it never ran.
       if (row.denied) return t('cli.run.inspect.approvalDenied', { tool: row.tool ?? '-', approval, command: terminalSafeText(clip(row.resource ?? '-', REGISTRY.inspect.deniedCommandChars)) }, locale);
@@ -149,7 +162,7 @@ export function renderRunInspect(data: InspectData, locale: Locale, verbose: boo
       status: w.blocked ? restartWaitText(w, locale) : w.status === 'authorized' ? t('approval.restart.authorized', {}, locale) : w.renewalId ? t('approval.restart.pending', {}, locale)
         : w.invalidated === 'changed' ? t('approval.restart.changed', {}, locale) : t('approval.restart.wait', {}, locale) }, locale)),
     t('cli.run.inspect.status', { state: runStateWord(run, locale) }, locale),
-    ...(runNeedsClose(run) || runHoldsUnknownAttempt(run) ? [] : runProgressionLines(run, data.progression, locale, runShown)),
+    ...(runNeedsClose(run) || runHoldsUnknownAttempt(run) ? workTextLines(run.workTextHidden, locale) : runProgressionLines(run, data.progression, locale, runShown)),
     ...(run.exitEvidenceWaits ?? []).map(wait => `${wait.taskId}: ${exitEvidenceText({ state: 'waiting', deadline: wait.deadline }, locale)}`),
     ...runExitLines(run, locale, runNeedsClose(run) ? 'cli' : undefined, runShown),
     ...(run.channelWaits ?? []).map(wait => `${wait.taskId}: ${quotaWaitText(wait.deadline, wait.resetsAtMs !== null, locale)}`),

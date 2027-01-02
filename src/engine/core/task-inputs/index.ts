@@ -2,7 +2,7 @@ export { /** @deprecated No importer in Core; barrel name kept for one release (
 export type { /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ TaskInputBinding } from './internal/resolve.js';
 export { TaskPatchStartApplication } from './internal/patch-start.js';
 export type { AcceptedPredecessorPatch } from './internal/patch-start.js';
-export { TaskHandoffApplication } from './internal/handoff.js';
+export { handoffAgent, TaskHandoffApplication } from './internal/handoff.js';
 export type { /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ HandoffDeliveryLimits } from './internal/handoff.js';
 export { handoffStartRecordSchema, handoffEventCommandId, readAttemptHandoffEvents, recordAttemptHandoffStart } from '#engine/core/handoff-observation/index.js';
 export type { HandoffStartRecord, /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ HandoffStartEvent } from '#engine/core/handoff-observation/index.js';

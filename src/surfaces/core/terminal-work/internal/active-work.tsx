@@ -4,7 +4,7 @@ import type { RunView } from '#engine/index.js';
 import { runProgressionStand, runStandReason, type ObservedRun } from '#surfaces/core/recovery-text/index.js';
 import { t } from '#platform/index.js';
 import { fillTemplate, formatDuration, type WorkerLineLabels } from '#surfaces/core/terminal-ledger/index.js';
-import { cells, projectHumanPickerText, span, truncateEnd, type Span, type SpanRole, SpanText, useHumanTextSecrets, useRenderGlyphs } from '#surfaces/core/terminal-render-ink/index.js';
+import { cells, projectWorkTitle, projectHumanPickerText, span, truncateEnd, type Span, type SpanRole, SpanText, useHumanTextSecrets, useRenderGlyphs } from '#surfaces/core/terminal-render-ink/index.js';
 import { useFocusOwner } from '#surfaces/core/terminal-window/index.js';
 import { runResult } from '#surfaces/core/run-result/index.js';
 import { runStatusKey } from '#surfaces/core/cli-human/index.js';
@@ -143,7 +143,7 @@ export function ActiveWorkStrip({ items, labels, rows, focused, onFocus, onOpen,
   useInput((input, key) => { if (key.ctrl && !key.meta && input === 't') { if (selection === null) select(items[0]!); onFocus(true); } }, { isActive: !focused && composing && items.length > 0 });
   if (items.length === 0 ? !lost : collapsed && !focused) return null;
   const view = activeWorkWindow(items.length, index, rows), arrow = glyphs.ascii ? '>' : '›';
-  const human = (text: string): readonly Span[] => projectHumanPickerText(text, known).spans;
+  const human = (item: ActiveWorkItem): readonly Span[] => (item.target.kind === 'do' ? projectHumanPickerText : projectWorkTitle)(item.title, known).spans;
   // The projected (secret-masked) title is cut by cells, never the raw text, so a cut never exposes part of a masked value.
   const clipped = (parts: readonly Span[]): readonly Span[] => {
     const whole = parts.map(part => part.text).join('');
@@ -156,7 +156,7 @@ export function ActiveWorkStrip({ items, labels, rows, focused, onFocus, onOpen,
     <Text wrap="truncate-end"><SpanText spans={[span(lost ?? (focused ? labels.focused : labels.title), { role: lost ? 'warning' : focused ? 'accent' : 'muted', bold: focused })]} /></Text>
     {items.slice(view.first, view.first + view.shown).map((item, offset) => {
       const mark = focused && view.first + offset === index ? `${arrow} ` : '  ';
-      return <Text key={item.key} wrap="truncate-end"><SpanText spans={[span(mark, { role: 'accent' }), ...clipped(human(item.title)).map(part => ({ ...part, bold: true })),
+      return <Text key={item.key} wrap="truncate-end"><SpanText spans={[span(mark, { role: 'accent' }), ...clipped(human(item)).map(part => ({ ...part, bold: true })),
         ...(item.detail ? [span(` · ${item.detail}`, { role: 'muted' })] : []), span(' · '), span(item.state, { role: item.role }), ...elapsedSpans(item)]} /></Text>;
     })}
     {view.more > 0 ? <Text wrap="truncate-end"><SpanText spans={[span(fillTemplate(labels.more, { count: view.more }), { role: 'muted' })]} /></Text> : null}
@@ -169,7 +169,7 @@ const elapsedSpans = (item: ActiveWorkItem) => item.elapsed ? [span(` · ${item.
 export function ActiveWorkSummary({ items, labels }: { readonly items: readonly ActiveWorkItem[]; readonly labels: ActiveWorkLabels }) {
   const known = useHumanTextSecrets(), first = items[0];
   if (!first) return null;
-  const title = projectHumanPickerText(first.title, known).spans;
+  const title = (first.target.kind === 'do' ? projectHumanPickerText : projectWorkTitle)(first.title, known).spans;
   return <Text wrap="truncate-end"><SpanText spans={[span(labels.title, { role: 'muted' }), span(' · '), ...title.map(part => ({ ...part, bold: true })), span(' · '),
     span(first.state, { role: first.role }), ...elapsedSpans(first),
     ...(items.length > 1 ? [span(` · ${fillTemplate(labels.more, { count: items.length - 1 })}`, { role: 'muted' })] : [])]} /></Text>;

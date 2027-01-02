@@ -1,3 +1,4 @@
+import { workSecretContext } from '#composition/core/secrets/index.js';
 import { RunError } from '#domain/index.js';
 import { bindWorkerRestart } from './restart.js';
 import { prepareConfiguredEvaluationPatch } from '#composition/core/workspace-patch/index.js';
@@ -20,11 +21,13 @@ export async function evaluateConfiguredTask(projectRoot: string, input: TaskEva
     const { config, layout, principal, path } = context;
     const verifier = verifiedPrincipal(principal);
     const policy = new DispatchPolicyAuthorization(contextPolicySource({ layout, config }));
-    const authorization = { authorize: (identity: typeof command.identity, actor: typeof principal) => policy.authorizeIdentity('evaluate', identity, actor) };
+    const authorization = { authorize: (identity: typeof command.identity, actor: typeof principal) => policy.authorizeIdentity('evaluate', identity, actor),
+      readOutput: (identity: typeof command.identity, actor: typeof principal) => policy.authorizeIdentity('read-output', identity, actor) };
     await authorization.authorize(command.identity, await authenticate(verifier, undefined, command.identity.scopeId));
     // This command returns a complete Run view: require its authority before any evaluation write, including replay.
     await new RunPolicyAuthorization(contextPolicySource({ layout, config }))
       .authorize('inspect', command.identity, principal);
+    const guarded = await workSecretContext(context, options);
     const store = await openConfiguredLedger({ config, path: () => path() }, { migration: 'forbid' });
     try {
       const dispatch = await store.loadBoundDispatch(command.identity), terminal = dispatch?.terminal;
@@ -56,7 +59,7 @@ export async function evaluateConfiguredTask(projectRoot: string, input: TaskEva
       }
       const evaluation = describeTaskEvaluationReceipt(receipt, evaluations, handoffs);
       // Read-time pool and cost observations belong to inspection, never to an immutable command replay.
-      const run = await observeConfiguredRunResults(config, options.env, evaluation.run, principal, policy, receipt.snapshot);
+      const run = await observeConfiguredRunResults(guarded.config, options.env, evaluation.run, principal, policy, receipt.snapshot);
       return Object.freeze({ schemaVersion: 1 as const, layout, evaluation: Object.freeze({ ...evaluation, run }) });
     } finally { store.close(); }
   } catch (error) {

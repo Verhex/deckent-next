@@ -1,4 +1,4 @@
-import { persistedInteger, clientCommandIdSchema, identitySchema, attemptIdentitySchema, sameAttemptIdentity, type AttemptIdentity, type RunSnapshot } from '#domain/index.js';
+import { reviewAllowsDelivery, persistedInteger, clientCommandIdSchema, identitySchema, attemptIdentitySchema, sameAttemptIdentity, type AttemptIdentity, type RunSnapshot } from '#domain/index.js';
 import { EMPTY_KNOWN_SECRETS, type KnownSecretSnapshot, type TrustedClock } from '#platform/index.js';
 import type { EffectConfirmation, EffectGuard } from '#engine/core/effect/index.js';
 import { unconfirmedEffect, deliverySummary, type IntegrationDeliveryPlan, type IntegrationDeliveryRecord, type IntegrationDeliveryTarget, WorkspaceAdoptionError, type WorkspaceAdoptionErrorCode } from '#engine/core/workspace-patch-contract/index.js';
@@ -233,7 +233,7 @@ export class WorkspaceAdoptionApplication {
     const task = run?.progress.find(entry => entry.taskId === command.identity.taskId);
     const binding = run?.bindings.find(entry => entry.identity.taskId === command.identity.taskId);
     // Acceptance must belong to this exact attempt; another attempt's acceptance never adopts this delivery.
-    if (!run || task?.phase !== 'accepted' || JSON.stringify(binding?.identity) !== JSON.stringify(command.identity)) {
+    if (!run || !reviewAllowsDelivery(run, command.identity.taskId) || task?.phase !== 'accepted' || JSON.stringify(binding?.identity) !== JSON.stringify(command.identity)) {
       throw new WorkspaceAdoptionError('ADOPTION_NOT_ACCEPTED');
     }
     return run;

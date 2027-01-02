@@ -39,6 +39,16 @@ Yeni bir risk, yanıtladığınız kartın yerine yenisini açabilir.
 Turun normal bittiği, ancak son ileti bağlantıya yazıldıktan sonra kaydedilir. Bu, iletiyi okuduğunuzu kanıtlamaz:
 yeniden istemeden önce kayıtlı işi kontrol edin.
 
+## Bir ayar onayını kaç kez kullanabilirim?
+
+Bir kez. Kurumunuz `deckent config set` veya `deckent config unset` için onay istiyorsa komut satırı (CLI) isteği
+açarken `--command-id` ve `--expect` seçeneklerini gösterir. İstek beklerken komut kimliği vermeden aynı komutu
+tekrarlarsanız aynı kartı görürsünüz. Onay tek başına dosyayı değiştirmez. Uygulamak için aynı komutu ilk istekte
+gösterilen iki seçenekle yeniden çalıştırın.
+Süresi dolmamış olsa bile dosyayı eski hâline getirmek onayı geri getirmez.
+`CONFIG_APPROVAL_USED` görürseniz ayarı `deckent config explain <key>` ile kontrol edin. Değişikliği hâlâ istiyorsanız
+yeni bir komutla yeniden isteyin. deckent'in yeni bir önizleme hazırlayabilmesi için eski `--command-id` ve `--expect` değerlerini kaldırın.
+
 ## Her seferinde kart olmadan başlatma ve teslim
 
 İki ayar, tek yanıtınızın birden çok adımı kapsamasını sağlar. İkisi de başlangıçta kapalıdır.
@@ -256,7 +266,14 @@ karakteri yazar. Okurken pencere boyutunu değiştirmeyin.
   `none` kapatır. AI araçları, borular ve CI bunu yapamaz.
 - **Anahtarlar.** Sağlayıcı anahtarı ana kasada ya da proje kasasında durur; terminal dışında `deckent secret set` için `--main` veya
   `--project` gerekir. Proje, ana kasadaki anahtarı ancak bir kişi `deckent secret grant NAME --scope SCOPE_ID` ile izin verirse kullanır.
-  Proje anahtarları, yalnız referans tutan bir `.deck` dosyası ister.
+  `deckent secret set` tek başına iş metni denetimini etkinleştirmez. Proje kasasına kaydettiğiniz anahtarı
+  projenin `.deck` dosyasında ilk satırdaki `DECK_FORMAT=1` sonrasında `NAME=project` olarak bildirin. Değeri dosyaya yazmayın.
+  Her denetim güncel ayarları, bildirilmiş proje değerlerini ve projeye izin verilen ana kasa değerlerini kullanır.
+- **Kasa okunamıyorsa** işleri listeleyebilir, görebilir, izleyebilir, tutabilir, kapatabilir veya iptal edebilirsiniz.
+  İş metni ve model raporu yerine `[REDACTED]` görünür. `.deck` bildirimlerini düzeltip `deckent secret list` ile kontrol edin.
+  Ana kasa için `deckent doctor` ile erişimi denetleyin. Bozuk kasayı doğrulanmış yedekten geri yükleyin.
+  Yeni öneri, doğrudan iş, model turu, işçi başlatma ve devir bekler. Hizmet, yalnız bu nedenle bekleyen işi
+  onarımdan sonra `runRuntime.failureBackoffMs` kadar (en az bir saniye) bekleyip mevcut yetkilerle kendiliğinden sürdürür.
 
 ## Karar adımlarını AI'a devretme
 

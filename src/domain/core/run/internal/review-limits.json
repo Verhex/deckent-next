@@ -1,0 +1,16 @@
+{
+  "schemaVersion": 1,
+  "maxCorrections": 2,
+  "instructions": [
+    {
+      "prefix": "review-",
+      "task": "Independently review the candidate against the request, permissions and evidence. Do not change files or deliver anything.",
+      "acceptance": "Report a verdict bound to the exact candidate. Request a correction with a reason or report that the evidence is insufficient."
+    },
+    {
+      "task": "Review the candidate independently against the request, permissions and evidence. Report failed acceptance checks with a correction request. Do not edit or deliver files.",
+      "acceptance": "Report a verdict bound to the exact candidate. Request a correction with a reason or report that the evidence is insufficient.",
+      "prefix": "review-v2-"
+    }
+  ]
+}

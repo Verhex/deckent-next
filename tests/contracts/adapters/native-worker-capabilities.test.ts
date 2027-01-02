@@ -16,6 +16,11 @@ describe('registry capability routing in the mounted worker, without a provider 
     expect(() => worker.nativePromptArguments(['--', '__DECKENT_TASK_PROMPT__'], 'Core', 'Task', file)).toThrow();
   });
 
+  it('distinguishes a short version from the exact image version without disclosing CLI output', () => {
+    const check = { ...preflight, cliVersion: '0.163.0' };
+    expect(() => worker.nativePreflightCapabilities(base, check, args => args[0] === '--version' ? 'codex-cli 0.163.0' : '--print')).toThrow('cli-version-mismatch');
+  });
+
   it('probes the configured hidden flag and exact parser refusal, then refuses the wrong refusal', () => {
     const capabilities = { ...base, maxTurns: { flag: '--limit', hiddenHelpProbe: { args: ['--limit', 'invalid'], refusal: 'fixture numeric refusal' } } };
     const probe = { ...preflight, requiredFlags: ['--limit'] };

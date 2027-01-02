@@ -1,3 +1,4 @@
+import { setProjectSecret } from '#composition/core/secrets/index.js';
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import { hostname, tmpdir, userInfo } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -21,7 +22,7 @@ import { homeEnv } from '../support/host-platform.js';
 const canary = 'registered-delivery-fixture-canary', roots: string[] = [], emoji = '\u{1F600}';
 afterEach(async () => { vi.restoreAllMocks(); clearConfigCache(); await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true }))); });
 
-async function fixture(merge = false) {
+async function fixture(merge = false, title = `Rotate ${canary} now`) {
   const root = await mkdtemp(join(tmpdir(), 'dn-summary-composition-')); roots.push(root);
   const project = join(root, 'project'); await mkdir(join(project, '.deckent'), { recursive: true });
   const sourceRoot = join(root, 'target'), baseRef = 'refs/heads/feature', gitOptions = { gitExecutable: '/usr/bin/git', timeoutMs: 10000, outputBytes: 65536 };
@@ -38,7 +39,7 @@ async function fixture(merge = false) {
     criterionDefinitions: [{ id: 'exit', version: 1, description: 'Zero exit', evaluator: { id: 'process-exit', version: 1 }, parameters: { acceptedExitCodes: [0] } }] };
   const execution = structuredClone(fixtureExecution(graph));
   execution.criteria[0]!.evaluator.implementation = { id: 'process-exit', version: 1 };
-  const codingGraph = { ...graph, tasks: graph.tasks.map(task => ({ ...task, workInput: { schemaVersion: 1, task: 'Rotate the key', title: `Rotate ${canary} now`,
+  const codingGraph = { ...graph, tasks: graph.tasks.map(task => ({ ...task, workInput: { schemaVersion: 1, task: 'Rotate the key', title,
     scope: { paths: ['src/**'] }, acceptance: 'Key rotated', model: { channelId: 'test-channel', modelId: 'test-model', auxiliaryModelIds: [] } } })) };
   // Trusted ledger fixture (as coding-change): the summary read is under test, admission compilation has its own tests.
   const store = await openSqliteAttemptStore(opened.path, { busyTimeoutMs: 20, journalMode: 'wal', durability: 'full' }, { now: Date.now, timeoutMs: 86400000 }, 'forbid', custodyProfiles);
@@ -85,6 +86,7 @@ async function fixture(merge = false) {
   store.close();
   const principals = [{ issuer: hostname(), subject: String(userInfo().uid) }];
   await writeFile(join(root, 'data/policy.json'), JSON.stringify({ schemaVersion: 1, revision: 'summary', restrictions: [], grants: [
+    { id: 'secrets', effect: 'allow', actions: ['set'], scopes: ['s'], principals, resource: { kind: 'secret', ids: 'all' } },
     { id: 'inspect', effect: 'allow', actions: ['inspect'], scopes: ['s'], principals, resource: { kind: 'scope', ids: ['s'] } },
     { id: 'run', effect: 'allow', actions: ['inspect'], scopes: ['s'], principals, resource: { kind: 'run', ids: ['r'] } },
     { id: 'target', effect: 'allow', actions: ['use'], scopes: ['s'], principals, resource: { kind: 'work-target', ids: ['registered'] } },
@@ -101,6 +103,17 @@ describe.skipIf(process.platform === 'win32')('human delivery-card summaries thr
     expect(plain?.change).not.toHaveProperty('merged');
     expect(renderDeliverySummary(card!, 'tr', { omit: ['change'] }).join(' ')).toContain('aynı dosyadaki başka bir teslimle birleştirildi');
     expect(renderDeliverySummary(card!, 'en').join(' ')).toContain('merged with another delivery in the same file');
+  });
+  it.skipIf(process.platform !== 'linux')('keeps the work title on the human card and hides it when the project declarations cannot be checked', async () => {
+    const title = ['sk', 'SK'].join('-') + ' ve secret=true', f = await fixture(false, title);
+    const card = async () => (await describeConfiguredDeliverySummaries(f.project, [f.request], f.options))[0]!;
+    const shown = await card();
+    for (const lang of ['en', 'tr'] as const) expect.soft(renderDeliverySummary(shown, lang)[0]).toContain(title);
+    await setProjectSecret(f.project, 's', 'EXAMPLE', title, f.options, { attest: async () => true });
+    await writeFile(join(f.project, '.deck'), 'DECK_FORMAT=1\nEXAMPLE=project\n');
+    expect((await card()).title).toEqual({ source: 'work-input', text: '[REDACTED]' });
+    await writeFile(join(f.project, '.deck'), 'DECK_FORMAT=invalid\n');
+    expect((await card()).title).toEqual({ source: 'work-input', text: '[REDACTED]' });
   });
   it('R3: masks a config-known secret that matches no credential pattern in the title, the worker outcome and the paths', async () => {
     const f = await fixture(), [summary] = await describeConfiguredDeliverySummaries(f.project, [f.request], f.options);

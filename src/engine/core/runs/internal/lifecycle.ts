@@ -1,4 +1,5 @@
-import { CodedError, DeckentError } from '#platform/index.js';
+import { assertWorkText } from '#capabilities/index.js';
+import { CodedError, DeckentError, type KnownSecretSnapshot } from '#platform/index.js';
 import { randomUUID, createHash } from 'node:crypto';
 import { z } from 'zod';
 import { persistedString, clientCommandIdSchema, AUDIT_EVENT_SCHEMA_VERSION, auditEventVersion, type TaskDecisionHostEvidence, workerReportLimits, parkRunProgression, holdRun, answerRunQuotaWrite, quotaAnswerFields, quotaAnswerShapeInvalid, withQuotaAnswer, answerTaskInput, closeParkedRun, resumeParkedRun, expireParkedRun, parkTaskAwaitingDecision, resolveTaskDecision,
@@ -108,7 +109,7 @@ export function proposeRunLifecycleWrite(current: RunSnapshot, write: RunLifecyc
 export class RunLifecycleApplication {
   constructor(private readonly store: RunLifecycleStore, private readonly verifier: PrincipalVerifier,
     private readonly runAuthorization: RunAuthorization, private readonly taskAuthorization: TaskDecisionAuthorization,
-    private readonly recorder: RunLifecycleAuditRecorder, private readonly now: () => number, private readonly timeoutMs: number, private readonly policyRevision: string, private readonly decisions?: RunDecisionAuthorization, private readonly quota?: RunQuotaAskPolicy) {}
+    private readonly recorder: RunLifecycleAuditRecorder, private readonly now: () => number, private readonly timeoutMs: number, private readonly policyRevision: string, private readonly decisions?: RunDecisionAuthorization, private readonly quota?: RunQuotaAskPolicy, private readonly known?: KnownSecretSnapshot) {}
   async advance(input: unknown, credential?: unknown) {
     const query: RunQuery = runQuerySchema.parse(input), principal = await authenticate(this.verifier, credential, query.scopeId);
     // Due discovery is a read; ordinary progression must not require terminal write authority.
@@ -196,6 +197,7 @@ export class RunLifecycleApplication {
       if (!this.decisions && command.action !== 'hold' && !(command.action === 'resume' && run.state.kind === 'parked' && run.state.reason === 'operator-hold'))
         throw new RunLifecycleError('TASK_DECISION_HUMAN_REQUIRED');
       if (sentencePatch && (channel || isAiPrincipal(principal) || !acceptsUncheckedWork(run, command))) throw new RunLifecycleError('TASK_ACCEPT_PERSON_REQUIRED');
+      if (command.action === 'answer' && !replay) assertWorkText(command.answer, 'answer', this.known, command.taskId);
       let decision = this.decisions ? await this.decisions.authorize(command, principal, run, replay) : undefined;
       if (!decision && command.action === 'resume' && isAiPrincipal(principal)) throw new RunLifecycleError('TASK_DECISION_HUMAN_REQUIRED');
       const lifted = command.action === 'resume' ? readRunHold(run.state)?.source : undefined; const now = counterSchema.parse(this.now());

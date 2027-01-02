@@ -37,7 +37,7 @@ export async function observeOwnerRoot(location: ProjectVaultLocation): Promise<
  *   names this very `.git` file — `mainWorkTree` is the repository's main working tree (null for a bare repository: each worktree keeps its own vault);
  * - `foreign`: any other `.git` file, among them a copied worktree folder (its back-link names the original), refused as not this repository's.
  */
-export type ProjectRepository = { readonly kind: 'none' } | { readonly kind: 'foreign' }
+export type ProjectRepository = { readonly kind: 'none' } | { readonly kind: 'foreign'; /** The repository its `.git` file names is gone: a worktree whose main tree moved. */ readonly lost?: true }
   | { readonly kind: 'main' | 'linked'; readonly repository: ProjectVaultLocation; readonly mainWorkTree: string | null };
 export async function projectRepository(projectRoot: string): Promise<ProjectRepository> {
   const root = await realpath(projectRoot), dotGit = join(root, '.git');
@@ -51,7 +51,8 @@ export async function projectRepository(projectRoot: string): Promise<ProjectRep
     if (!info.isFile()) return { kind: 'foreign' };
     const match = /^gitdir: (.+)$/mu.exec((await readFile(dotGit, 'utf8')).slice(0, 4_096));
     if (!match) return { kind: 'foreign' };
-    const gitdir = await realpath(resolve(root, match[1]!.trim()));
+    const gitdir = await realpath(resolve(root, match[1]!.trim())).catch((error: unknown) => { if (missing(error)) return null; throw error; });
+    if (gitdir === null) return { kind: 'foreign', lost: true };
     const common = await realpath(resolve(gitdir, (await readFile(join(gitdir, 'commondir'), 'utf8')).trim()));
     const back = await realpath(resolve(gitdir, (await readFile(join(gitdir, 'gitdir'), 'utf8')).trim()));
     const repository = await directoryLocation(common);
@@ -64,7 +65,7 @@ export async function projectRepository(projectRoot: string): Promise<ProjectRep
 /** `<global root>/project-secrets/<key>/`: the project vault, its ownership record and its grants. `prepare` creates it (0700) for a writer;
  * a reader never creates anything (absent: null). Not a directory of this user without group or other bits (no getuid: never, owner decision
  * A23) → `SECRET_STORE_UNSAFE`, nothing read. Its real path is not compared (owner B2-18: a linked home folder is accepted as today). */
-export async function projectVaultDirectory(globalRoot: string, anchor: ProjectVaultAnchor, prepare: boolean, check = unchecked): Promise<string | null> {
+export async function projectVaultDirectory(globalRoot: string, anchor: Pick<ProjectVaultAnchor, 'installationId' | 'projectId'>, prepare: boolean, check = unchecked): Promise<string | null> {
   const parent = join(globalRoot, PROJECT_VAULT.directory), directory = join(parent, projectVaultKey(anchor));
   if (prepare) {
     await check();

@@ -17,11 +17,16 @@ import { headlessCapacityBinding } from '#adapters/core/sqlite-model-invocation/
 import { advanceConfiguredRun } from '#composition/core/run-progression/index.js';
 import { awaitingDeliveryTargets } from '#surfaces/core/delivery-port/index.js';
 import { HubClientError, RunProgressionTurn, FIRST_RUN_TOOL_NAMES, modelInvocationProfileDigest, connectedModelProfile } from '#engine/index.js';
+import { personaDigest, skillContentDigest, skillSetDigest } from '#engine/core/agent-catalog/index.js';
 import { FIRST_RUN_UPGRADE_RULE_IDS, firstRunPolicyTemplate, modelInvocationProfileSchema } from '#domain/index.js';
 import { clearConfigCache, ErrorRegistry, headlessDiagnostic, productResourcePath } from '#platform/index.js';
 
-const COPY_AGENT = { schemaVersion: 1, agentId: 'yazar', revision: 1, workClass: 'small', personaDigest: 'a'.repeat(64), skillSetDigest: 'a'.repeat(64), skills: [{ skillId: 'beceri', revision: 1, digest: 'a'.repeat(64) }],
+const COPY_CONTENT = { text: 'Follow the job.' } as never, COPY_SKILLS = [{ skillId: 'beceri', revision: 1, digest: skillContentDigest(COPY_CONTENT) }];
+const COPY_AGENT = { schemaVersion: 1, agentId: 'yazar', revision: 1, workClass: 'small', personaDigest: personaDigest('Author'), skillSetDigest: skillSetDigest(COPY_SKILLS), skills: COPY_SKILLS,
   standing: 'active', standingRevision: 1, selection: { eligible: 1, position: 0, reason: 'active-agent' } };
+/** The catalog rows that seal was made from. */
+const COPY_CATALOG = { loadAgent: async () => ({ ...COPY_AGENT, scopeId: 's', content: { persona: 'Author', workClasses: ['small'], skills: COPY_SKILLS } }),
+  loadSkill: async () => ({ schemaVersion: 1, scopeId: 's', skillId: 'beceri', revision: 1, contentDigest: COPY_SKILLS[0]!.digest, content: COPY_CONTENT }), close() {} } as never;
 
 it('K17: worker ports use fresh K5 workload authority and the existing K6 reservation without an invocation claim', async () => {
   const owner = readLocalOsIdentity(), f = await brainProviderFixture({ headless: { executable: process.execPath,
@@ -136,6 +141,7 @@ it('K17: worker ports use fresh K5 workload authority and the existing K6 reserv
   } finally { await f.close(); }
 });
 
+it('refuses a stored native task prompt before any probe or driver even when argv carries only a placeholder', () => exerciseWorker(undefined, true));
 it('K17: reserved native task reaches retained dispatch output without Docker probes or host credential projection', () => exerciseWorker());
 
 async function writeControlledDocker(root: string) {
@@ -171,7 +177,7 @@ else {
 const holdPoints = ['reserved', 'claimed', 'spawn', 'docker', 'running'] as const;
 it.each(holdPoints)('operator hold at %s keeps one result and one delivery without leaking capacity', point => exerciseWorker(point));
 
-async function exerciseWorker(holdPoint?: typeof holdPoints[number]) {
+async function exerciseWorker(holdPoint?: typeof holdPoints[number], legacySecret = false) {
   const { mkdtemp, mkdir, rm } = await import('node:fs/promises');
   const { tmpdir, hostname, userInfo } = await import('node:os');
   const { execFileSync } = await import('node:child_process');
@@ -208,9 +214,9 @@ async function exerciseWorker(holdPoint?: typeof holdPoints[number]) {
       const environment = { schemaVersion: 1, requirements: [{ id: 'native-tool', kind: 'executable', target: 'node' }] };
       const compiled = compileNativeCodingWorkInput(createNativeCodingTemplate({ ...limits, environment }, {
         provider: entry.id, cliVersion: '9.0.0', discovery: { schemaVersion: 1, mode: 'disabled' }, permissionMode: 'unattended' }, bound),
-      { schemaVersion: 1, task: 'Read the fixed note.', scope: { paths: ['note.txt'] }, acceptance: 'A retained answer exists.', model: { channelId: 'fixture', modelId: 'exact-model', auxiliaryModelIds: [] } });
+      { schemaVersion: 1, task: legacySecret ? 'Use hf_' + 'U'.repeat(34) : 'Read the fixed note.', scope: { paths: ['note.txt'] }, acceptance: 'A retained answer exists.', model: { channelId: 'fixture', modelId: 'exact-model', auxiliaryModelIds: [] } });
       const graph = { schemaVersion: 2, revision: 1, tasks: [{ id: 't', kind: 'fixture', dependencies: [], acceptanceCriteria: ['criterion'] }],
-        criterionDefinitions: [{ id: 'criterion', version: 1, description: 'Evidence', evaluator: { id: 'test-evaluator', version: 1 }, parameters: {} }] };
+        criterionDefinitions: [{ id: 'criterion', version: 1, description: legacySecret ? 'Check token === null' : 'Evidence', evaluator: { id: 'test-evaluator', version: 1 }, parameters: {} }] };
       const actor = { id: 'fixture', issuer: hostname(), subject: String(userInfo().uid) };
       await store.createExecutionPool({ schemaVersion: 1, poolId: 'pool', capacity: { executionSlots: 1, inFlightSlots: 1 } });
       const seal = { schemaVersion: 1 as const, capability: 'NativeAgentExecution' as const, executable: bound.definition.executable, cliVersion: '9.0.0', ownerUid: userInfo().uid,
@@ -362,6 +368,17 @@ async function exerciseWorker(holdPoint?: typeof holdPoints[number]) {
         execution: { ...fixtureExecution(graph), tasks: [{ taskId: 't', profile: compiled }] }, now: 0,
         policy: { schemaVersion: 2, poolId: 'pool', capacity: { executionSlots: 1, inFlightSlots: 1 }, ordering: ['t'] } });
       await store.reserveRunTasks({ commandId: 'reserve', actor, scopeId: 's', runId: 'run', expectedRevision: 0, now: 0, identities: [identity] });
+      if (legacySecret) {
+        const { run: view } = await inspectConfiguredRun(project, { schemaVersion: 1, scopeId: 's', runId: 'run' }, options);
+        expect.soft(view!.criteria[0]!.description).toBe('Check token === null');
+        expect.soft(view!.tasks[0]!.taskBrief!.criteria[0]!.description).toBe('Check token === null');
+        const failure = await executeConfiguredTask(project, identity, { ...options, nativeCliWorker: { ports } }).then(() => null, (error: unknown) => error);
+        expect(failure).toMatchObject({ code: 'WORKER_TREE_SECRET_REFUSED', params: { paths: 'prompt:task (pattern:provider-access-token)' } });
+        expect(ports.driver).not.toHaveBeenCalled();
+        expect(ports.checkEnvironment).not.toHaveBeenCalled();
+        expect(await store.loadBoundDispatch(identity)).toBeNull();
+        return;
+      }
       const result = await executeConfiguredTask(project, identity, { ...options, nativeCliWorker: { ports, projectionRetired: false } });
       expect(result.execution).toMatchObject({ status: 'terminal', outputRecorded: true, terminal: { exitCode: 0 } });
       const dispatch = await store.loadBoundDispatch(identity); expect(dispatch?.profile.adapterId).toBe('native-cli-worker'); expect(dispatch?.containerId).toBeUndefined();
@@ -675,6 +692,7 @@ async function exerciseWorker(holdPoint?: typeof holdPoints[number]) {
       const seen = () => inspectConfiguredRun(project, { schemaVersion: 1, scopeId: 's', runId: 'uncopied' }, options), taken = (await seen()).run!.pool!.occupancy;
       const agentStart = vi.spyOn(runRows, 'loadRun').mockImplementation(async function (this: typeof store, ...args: Parameters<typeof loadRun>) { const row = await loadRun.apply(this, args);
         return row && { ...row, execution: { ...row.execution, tasks: row.execution.tasks.map(task => ({ ...task, agent: COPY_AGENT })) } } as never; });
+      vi.spyOn(adapterExports, 'openSqliteAgentCatalogStore').mockResolvedValueOnce(COPY_CATALOG);
       vi.spyOn(adapterExports, 'openSqliteHubClientStore').mockReturnValueOnce({ loadSkill: async () => { throw new HubClientError('HUB_SKILL_COPY_UNREADABLE'); }, close() {} } as never);
       await expect(executeConfiguredTask(project, uncopied, { ...options, nativeCliWorker: { projectionRetired: true, ports: quiet } })).rejects.toMatchObject({ code: 'HUB_SKILL_COPY_UNREADABLE' });
       agentStart.mockRestore(); const refused = (await store.loadRun('s', 'uncopied'))!; expect(refused.progress[0]!.phase).toBe('failed'); expect(refused.bindings[0]).toMatchObject({ observedKind: 'launch-refused' });

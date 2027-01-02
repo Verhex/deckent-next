@@ -33,6 +33,8 @@ export interface ResolvedConfig extends DeckentConfig {
   readonly secretPaths: readonly string[];
 
 }
+// Only the installation identity preflight of a global write. Never pass this view to a writer or policy evaluation.
+export const GLOBAL_WRITE_IDENTITY = Symbol('global-write-identity');
 export interface ConfigLoadOptions {
   readonly force?: boolean;
   readonly signal?: AbortSignal;
@@ -174,7 +176,8 @@ async function loadResolved(projectRoot: string, options: ConfigLoadOptions, doc
   // Only documented noncredential inputs participate; package auth validators run on cache hits too.
   const key = digestText(JSON.stringify([root, platform, [...new Set([...ENVIRONMENT_KEYS, ...CONFIG_ENVIRONMENT_KEYS])].map(name => [name, env[name]]), stamps, bootstrap?.generation ?? null,
     configRegistryGeneration(), options.globalOnly ?? false, options.heal ?? true, options.requireValidGlobal ?? false, options.locale]));
-  const cached = options.force || envValue(env, 'DECKENT_CONFIG_RELOAD') === '1' ? undefined : cache.get(key);
+  const identityOnly = options.globalOnly && Object.hasOwn(options, GLOBAL_WRITE_IDENTITY);
+  const cached = identityOnly || options.force || envValue(env, 'DECKENT_CONFIG_RELOAD') === '1' ? undefined : cache.get(key);
   if (cached) {
     cacheOutcome = 'hit';
     for (const section of configSections().values()) section.options.validateEffective?.(cached.value, env);
@@ -201,7 +204,11 @@ async function loadResolved(projectRoot: string, options: ConfigLoadOptions, doc
   // SEC-3 (F33): only the installation layer may name an installation secret; a project file is someone else's commit.
   assertProjectLayerSecretReferences(normalizedProject, resolveLocale(undefined, env));
   for (const [name, section] of configSections()) section.options.validateLayers?.(global[name], normalizedProject[name]);
-  const layered = mergeConfigLayers(global, normalizedProject);
+  // A global overlay may rely on required siblings in the project. Keep the installation's own location and identity
+  // independent of that project. The writer checks both complete layers together before publishing anything.
+  const installation = identityOnly ? Object.fromEntries(Object.entries(global).filter(([key]) =>
+    ['schema_version', 'layout', 'installation', 'company', 'configFile', 'identity'].includes(key))) : global;
+  const layered = mergeConfigLayers(installation, normalizedProject);
   const effective = applyConfigEnvironment(layered, env);
   const locale: Locale = resolveLocale(undefined, env, effective.language);
   const repair = Object.hasOwn(options, MODEL_ROLE_REPAIR);
@@ -235,7 +242,7 @@ async function loadResolved(projectRoot: string, options: ConfigLoadOptions, doc
   freezeResolved(value);
   for (const section of configSections().values()) section.options.validateEffective?.(value, env);
   warnings.forEach(w => options.onWarning?.(w));
-  const cacheable = !documents && !repair && secrets.references.length === 0
+  const cacheable = !identityOnly && !documents && !repair && secrets.references.length === 0
     && JSON.stringify(await configTargets(root, { ...options, env, platform })) === stamps;
   if (bootstrap) await assertInstallationBootstrap(root, bootstrap, admission, hold);
   if (cacheable) {

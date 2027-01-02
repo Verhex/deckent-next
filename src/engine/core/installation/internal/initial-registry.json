@@ -2,6 +2,7 @@
   "schemaVersion": 1,
   "verification": { "required": false, "criteria": [{ "evaluator": { "id": "process-exit", "version": 1 }, "parameters": { "acceptedExitCodes": [0] } }] },
   "verificationInput": { "schemaVersion": 2, "scope": { "paths": ["**"] }, "noChangeAllowed": true, "workClass": "test" },
+  "review": { "kind": "independent-review", "workspaceDelivery": "none", "evaluator": { "id": "independent-review", "version": 1, "implementation": { "id": "independent-review", "version": 1 } } },
   "ordering": "input-order",
   "evaluators": [{ "id": "process-exit", "version": 1, "implementation": { "id": "process-exit", "version": 1 } }]
 }

@@ -2,7 +2,7 @@ import { runProgressionLines } from '#surfaces/core/recovery-text/index.js';
 import { Box, Text } from 'ink';
 import { useWorklinePalette } from '#surfaces/core/terminal-kit-ink/index.js';
 import { type LedgerBuffer, type LedgerRow, type WorkLedgerEntry, fillTemplate, formatRunCardLines, formatWorkerCardLines, formatWorkerLine, type WorkerLineLabels } from '#surfaces/core/terminal-ledger/index.js';
-import { projectHumanPickerText, AssistantUnitRow, HumanTextRow, useHumanTextSecrets, useRenderGlyphs, type AssistantRenderLabels, type ToolGroupView } from '#surfaces/core/terminal-render-ink/index.js';
+import { projectSummaryText, AssistantUnitRow, HumanTextRow, useHumanTextSecrets, useRenderGlyphs, type AssistantRenderLabels, type ToolGroupView } from '#surfaces/core/terminal-render-ink/index.js';
 import { SYSTEM_SUMMARY_ENTRY_ID, SystemSummaryLine } from '#surfaces/core/terminal-window/index.js';
 import type { Locale } from '#platform/index.js';
 export interface LedgerEntryLabels {
@@ -71,11 +71,12 @@ function LedgerEntryBody({ entry, labels, groupView }: { readonly entry: WorkLed
   }
   // SLASH-WINDOWS: the one render point of the system summary line (secret-projected like every human text row).
   if (entry.kind === 'notice' && entry.id === SYSTEM_SUMMARY_ENTRY_ID) {
-    return <SystemSummaryLine text={projectHumanPickerText(entry.text, known).label} identity={entry.identity} label={labels.system ?? 'deckent'} tone={entry.level} />;
+    const text = projectSummaryText(entry.text, entry.workTitle, known);
+    return <SystemSummaryLine text={text} identity={entry.identity} label={labels.system ?? 'deckent'} tone={entry.level} />;
   }
   if (entry.kind === 'notice') {
     const levelWords = labels.workerLine?.card?.notice?.[entry.level];
-    return <HumanTextRow text={levelWords ? fillTemplate(levelWords, { text: entry.text }) : entry.text} style={entry.level === 'error' ? ink.error : entry.level === 'warning' ? ink.warning : ink.muted}
+    return <HumanTextRow work={entry.id === 'agent-work'} text={levelWords ? fillTemplate(levelWords, { text: entry.text }) : entry.text} style={entry.level === 'error' ? ink.error : entry.level === 'warning' ? ink.warning : ink.muted}
       hiddenLabel={labels.render.hiddenCount} />;
   }
   if (entry.kind === 'run') {

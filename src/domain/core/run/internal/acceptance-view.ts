@@ -1,4 +1,5 @@
-import { persistedString, persistedInteger, identitySchema } from '#domain/core/primitives/index.js';
+import { reviewUsesLocalCli, reviewUsesSameModel, reviewStep, correctionRounds } from './review.js';
+import { persistedString, persistedInteger, counterSchema, identitySchema } from '#domain/core/primitives/index.js';
 import { z } from 'zod';
 import { attemptIdentitySchema, sameAttemptIdentity } from '#domain/core/attempt/index.js';
 import { parseRun } from './contract.js';
@@ -28,6 +29,7 @@ export const acceptanceViewSchema = z.strictObject({ workClass: identitySchema.n
   outcome: z.enum(['accepted', 'failed', 'awaiting-decision', 'incomplete']),
   score: z.number().finite().min(0).max(1).nullable(),
   ceilingReasons: z.array(z.enum(['missing-evidence', 'unsettled-effect', 'missing-approval'])).max(3).readonly(),
+  review: z.strictObject({ localCli: z.literal(true).optional(), sameModel: z.literal(true).optional(), authorId: identitySchema, corrections: counterSchema, maxCorrections: counterSchema }).readonly().optional(),
   results: z.array(evaluationCriterionSchema).readonly().optional(),
 }).readonly();
 export const evaluationAcceptanceSchema = z.strictObject(taskAcceptanceReferenceSchema.unwrap().shape).extend({
@@ -50,13 +52,14 @@ export function deriveAcceptanceView(input: unknown, taskId: string, evaluationI
       policyRevision: evaluation.acceptance!.policyRevision, profileVersion: evaluation.acceptance!.profileVersion, criteria: evaluation.acceptance!.criteria })))) {
     throw new AcceptanceProfileError();
   }
-  const metadata = evaluation?.acceptance;
+  const metadata = evaluation?.acceptance, step = reviewStep(run.graph, taskId);
   const phase = progress.phase;
   return acceptanceViewSchema.parse({ workClass: metadata?.workClass ?? reference?.workClass ?? null,
     policyRevision: metadata?.policyRevision ?? reference?.policyRevision ?? null, profileVersion: metadata?.profileVersion ?? reference?.profileVersion ?? null,
     evaluationId: evaluation?.evaluationId ?? null, criteria: metadata?.criteria ?? reference?.criteria ?? [],
     outcome: ['accepted', 'failed', 'awaiting-decision'].includes(phase) ? phase : 'incomplete', score: metadata?.score ?? null,
     ceilingReasons: progress.unresolvedEffects ? ['unsettled-effect'] : metadata?.ceilingReasons ?? [],
-    ...(evaluation?.criteria?.some(row => row.reason !== undefined || row.effectEvidence !== undefined) ? { results: evaluation.criteria } : {}) });
+    ...(step ? { review: { ...(reviewUsesLocalCli(run.execution, step.authorId, taskId) && { localCli: true }), ...(reviewUsesSameModel(run.graph, run.execution, taskId) && { sameModel: true }), authorId: step.authorId, corrections: correctionRounds(run, step.authorId, taskId).length, maxCorrections: step.maxCorrections } } : {}),
+    ...(evaluation?.criteria?.some(row => row.reason !== undefined || row.effectEvidence !== undefined || row.evidenceReferences?.some(ref => ref.id === 'reviewed-output')) ? { results: evaluation.criteria } : {}) });
 }
 export type AcceptanceView = z.infer<typeof acceptanceViewSchema>;

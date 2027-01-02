@@ -50,6 +50,7 @@ export interface SameTurnPlanningFinish {
 export interface SameTurnPlanningPort {
   readonly pin: SameTurnPlanningPin | null;
   /** B6: the first refusal reason this planning recorded (null while none); display only. */
+  readonly workTextRefusal?: unknown;
   readonly refusal?: SameTurnPlanningRefusal | null;
   readonly active: boolean;
   /** K1's independently verified K2 close/drain observation; an outer round cannot override it. */

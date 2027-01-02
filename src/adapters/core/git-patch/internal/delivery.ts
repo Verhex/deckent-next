@@ -2,7 +2,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { GitWorkspaceOptions } from '#adapters/core/git-workspace/index.js';
 import { parseIntegrationDiffStats, patchDigest, WorkspacePatchError, type IntegrationDeliveryTarget, type IntegrationDeliveryCommand,
-  type IntegrationDeliveryPlan, type IntegrationManifest, type WorkspacePatch } from '#engine/index.js';
+  type IntegrationDeliveryPlan, type IntegrationManifest, type IntegrationObservation, type WorkspacePatch } from '#engine/index.js';
 import { makePrivateDirectory, SystemTrustedClock, t, redactForRecord } from '#platform/index.js';
 import { queueGenerationRef, type IntegrationCommitMetadata, type GitQueueFence } from '#engine/index.js';
 import { withExclusiveFileLock } from '#adapters/core/file-lock/index.js';
@@ -88,9 +88,9 @@ export class GitIntegrationDelivery implements IntegrationDeliveryTarget {
     } finally { held.release(); }
   }
   /** Publish only against the candidate's pinned effective parent; a later base move requires a fresh candidate. */
-  async publish(plan: IntegrationDeliveryPlan, manifest: IntegrationManifest, patch: WorkspacePatch) {
+  async publish(plan: IntegrationDeliveryPlan, manifest: IntegrationManifest, patch: WorkspacePatch, observation?: IntegrationObservation) {
     if (await this.delivered(plan)) return;
-    const base = this.options.baseRef ?? 'HEAD';
+    const base = this.options.baseRef ?? observation?.baseRef ?? 'HEAD';
     const baseCommit = plan.schemaVersion === 2 ? plan.effectiveBaseCommit : plan.baseCommit;
     if (await this.git(['rev-parse', '--verify', `${base}^{commit}`]) !== baseCommit) throw new WorkspacePatchError('PATCH_BASE_ADVANCED');
     // The exact preview commit lives in the candidate until consent. Copy bounded verified objects, never fetch or hooks.

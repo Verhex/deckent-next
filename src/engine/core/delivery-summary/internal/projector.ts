@@ -1,6 +1,6 @@
 import type { RunView } from '#engine/core/runs/index.js';
-import { acceptedUnverified, counterSchema, identitySchema, type AttemptIdentity, type RunSnapshot, type WorkerFinalReportResult, type WorkerModelView } from '#domain/index.js';
-import { redactForRecord, terminalSafeText, EMPTY_KNOWN_SECRETS, type KnownSecretSnapshot } from '#platform/index.js';
+import { acceptedUnverified, reviewAllowsDelivery, reviewForAuthor, sameAttemptIdentity, counterSchema, identitySchema, type AttemptIdentity, type RunSnapshot, type WorkerFinalReportResult, type WorkerModelView } from '#domain/index.js';
+import { displayWorkText, redactForRecord, terminalSafeText, EMPTY_KNOWN_SECRETS, type KnownSecretSnapshot } from '#platform/index.js';
 import { z } from 'zod';
 import { evaluatorEvidence } from '#capabilities/index.js';
 import riskAsset from '../../../../../assets/delivery-summary/risk.json' with { type: 'json' };
@@ -23,6 +23,8 @@ export type DeliverySummaryFacts = Readonly<{
   model: WorkerModelView | 'withheld' | null;
   verification: Readonly<{ runId: string; run: RunSnapshot | null }> | 'withheld' | null;
   change: DeliveryChangeFacts | 'withheld' | 'unread' | 'refused' | null;
+  /** Omitted for the system shadow, which always uses record redaction. */
+  titleMode?: 'display' | 'hidden';
   /** Card bound for top paths (the surface's preview size); never above the envelope limit. */
   topPaths?: number; known?: KnownSecretSnapshot; risk?: DeliveryRiskData;
 }>;
@@ -70,8 +72,15 @@ export function projectDeliverySummary(facts: DeliverySummaryFacts): DeliverySum
   const known = facts.known ?? EMPTY_KNOWN_SECRETS, data = facts.risk ?? DELIVERY_RISK_DATA, { run, identity } = facts;
   const task = run.graph.tasks.find(row => row.id === identity.taskId), progress = run.progress.find(row => row.taskId === identity.taskId);
   const input = task?.workInput;
-  const firstLine = input?.task.split('\n').map(line => safe(line, LIMITS.titleChars, known).text).find(Boolean);
-  const titled = input?.title ? safe(input.title, LIMITS.titleChars, known).text : '';
+  // The system shadow keeps its record mask. Preserve attributed config labels on the person's card.
+  const projectTitle = (value: string) => {
+    if (facts.titleMode === 'hidden') return '[REDACTED]';
+    const clean = terminalSafeText(value);
+    if (!facts.titleMode || known.recordSpans(clean).length) return safe(clean, LIMITS.titleChars, known).text;
+    return bounded(displayWorkText(clean, known).replace(/[\p{Cc}\p{Cf}]/gu, ' ').trim(), LIMITS.titleChars).text;
+  };
+  const titled = input?.title ? projectTitle(input.title) : '';
+  const firstLine = !titled && input?.task.split('\n').map(projectTitle).find(Boolean);
   const title = titled ? { source: 'work-input' as const, text: titled } : firstLine ? { source: 'instruction' as const, text: firstLine } : { source: 'untitled' as const };
 
   const report = facts.report;
@@ -85,7 +94,11 @@ export function projectDeliverySummary(facts: DeliverySummaryFacts): DeliverySum
 
   const verdict = progress?.phase === 'accepted' ? acceptedUnverified(progress) ? 'accepted-unverified' as const : 'accepted' as const
     : progress && ['failed', 'cancelled', 'skipped'].includes(progress.phase) ? 'not-accepted' as const : 'pending' as const;
-  const acceptance = { verdict, criteriaCount: task?.acceptanceCriteria.length ?? 0, evidence: evidenceOf(run, identity.taskId) };
+  const review = progress?.phase === 'accepted' && reviewForAuthor(run.graph, identity.taskId);
+  const agent = review && reviewAllowsDelivery(run, identity.taskId) && run.bindings.some(row => sameAttemptIdentity(row.identity, identity))
+    ? run.execution.tasks.find(row => row.taskId === review.id)?.agent : undefined;
+  const reviewer = agent && safe(agent.name && agent.name !== agent.agentId ? `${agent.name} (${agent.agentId})` : agent.agentId, LIMITS.modelChars, known).text;
+  const acceptance = { verdict, ...(reviewer && { reviewer }), criteriaCount: task?.acceptanceCriteria.length ?? 0, evidence: evidenceOf(run, identity.taskId) };
 
   const check = facts.verification;
   const verification = check === 'withheld' ? { state: 'withheld' as const } : check?.run ? { state: 'available' as const, runId: check.runId,
@@ -109,7 +122,7 @@ export function projectDeliverySummary(facts: DeliverySummaryFacts): DeliverySum
   const workClass = run.execution.tasks.find(row => row.taskId === identity.taskId)?.acceptance?.workClass ?? null;
   const flags: DeliveryRiskFlag[] = [];
   if (verdict === 'accepted-unverified') flags.push('acceptance-unverified');
-  if (acceptance.evidence.length > 0 && !acceptance.evidence.some(row => row.independent === true)) flags.push('evidence-not-independent');
+  if (!reviewer && acceptance.evidence.length > 0 && !acceptance.evidence.some(row => row.independent === true)) flags.push('evidence-not-independent');
   if (model.state === 'available' && model.verdict !== 'verified') flags.push('model-not-verified');
   if (worker.state === 'available' && worker.failed > 0) flags.push('worker-checks-failed');
   if (verification.state === 'unavailable') flags.push('verification-missing');
@@ -132,6 +145,7 @@ export function awaitingDeliveryTask(run: RunView, task: RunView['tasks'][number
   if (run.state.kind !== 'terminal' && !task.resultBrief?.beforeEnd) return false;
   if (task.phase !== 'accepted' || task.resultBrief?.deliveryOutlook !== 'awaiting-delivery' || !task.taskBrief?.task) return false;
   const delivery = task.resultBrief.runDelivery;
+  if (delivery?.state === 'rolled-back') return !delivery.receipts?.some(row => ['delivering', 'adopting', 'rolling-back'].includes(row.state));
   const busyOrDone = (row: { state: string }) => ['delivering', 'delivered', 'adopting', 'adopted', 'rolling-back'].includes(row.state);
   return !delivery || !busyOrDone(delivery) && !delivery.receipts?.some(busyOrDone);
 }

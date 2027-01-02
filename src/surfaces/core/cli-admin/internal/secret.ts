@@ -187,8 +187,9 @@ export async function secretCommand(argv: readonly string[], context: AdminComma
     vault = picked;
   }
   if (vault === 'project' && !context.setProjectSecret) throw ErrorRegistry.createError('CLI_USAGE');
-  const projectDone = (view: { readonly name: string; readonly project: string; readonly removed: boolean }) => action === 'set'
-    ? t('cli.secret.done.setProject', { name: view.name, project: terminalSafeText(view.project) }, locale)
+  const projectDone = (view: { readonly name: string; readonly project: string; readonly removed: boolean; readonly declarationRequired?: boolean }) => action === 'set'
+    ? [t('cli.secret.done.setProject', { name: view.name, project: terminalSafeText(view.project) }, locale),
+      ...(view.declarationRequired ? [t('cli.secret.done.declareProject', { name: view.name }, locale)] : [])].join('\n')
     : view.removed ? t('cli.secret.done.deletedProject', { name: view.name, project: terminalSafeText(view.project) }, locale) : t('cli.secret.done.absent', { name: view.name }, locale);
   if (action === 'delete') {
     if (vault !== 'project') await context.checkGlobalFolder?.(root, options);

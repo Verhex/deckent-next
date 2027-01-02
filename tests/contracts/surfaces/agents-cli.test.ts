@@ -118,8 +118,8 @@ it('S8-1a: inspect names the standing per bound work class (EN/TR); an agent def
 
 it('named reads reject missing agents, skills and stats, including JSON; the list exposes the missing aggregator signer', async () => {
   const f = await project(), base = { root: f.root, env: f.env, ...handlers([]), stdout: capture().sink };
-  const missingStats = { schemaVersion: 1 as const, scopeId: 'scope', status: 'not-found' as const, labels: { relation: 'association-not-causation' as const, rate: 'acceptance-rate-not-accuracy' as const },
-    mode: 'shadow' as const, registry: { revision: 'r', status: 'provisional', digest: d('a') }, asOfMs: 1, rows: { read: 0, truncated: false }, lastPass: null, agents: [], workClasses: [] };
+  const missingStats = { unreadable: false, scanLimited: false, catalogIssue: null, schemaVersion: 2 as const, scopeId: 'scope', status: 'not-found' as const, labels: { relation: 'association-not-causation' as const, rate: 'acceptance-rate-not-accuracy' as const },
+    mode: 'shadow' as const, registry: { revision: 'r', status: 'provisional', digest: d('a') }, asOfMs: 1, rows: { read: 0, truncated: false }, lastPass: null, agents: [], workClasses: [], hidden: false, page: 1, nextPage: null, work: [] };
   for (const action of ['inspect', 'skill', 'stats']) await expect(agentsCommand(['agents', action, 'missing-agent', '--scope', 'scope', '--json'],
     { ...base, inspectAgentStats: async () => missingStats })).rejects.toMatchObject({ code: 'AGENT_CATALOG_NOT_FOUND' });
   const out = capture(); await agentsCommand(['agents', '--scope', 'scope', '--lang', 'en'], { ...base, stdout: out.sink, inspectCatalogMonitor: async () => ['catalog-aggregator-unsigned'] });
@@ -165,7 +165,7 @@ it('SA1: a retired agent stays in the list and says so beside its WorkClass; one
     return out.text();
   };
   const row = (workClass: string, standing: 'active' | 'retired') => ({ agentId: 'invoice-auditor', workClass, standing });
-  expect(await show('tr', [row('feature', 'retired')])).toMatch(/invoice-auditor.*feature \(emekli\)/u);
+  expect(await show('tr', [row('feature', 'retired')])).toMatch(/invoice-auditor.*Özellik \(emekli\)/u);
   expect(await show('en', [row('feature', 'active')])).toContain('feature (promoted)'); expect(await show('en', [])).not.toContain('feature (');
 });
 

@@ -93,7 +93,7 @@ export class SqliteRunProposals {
     if (!create.proposal) return null;
     const record = readRunProposal(this.db, create.identity.scopeId, create.commandId);
     if (!record || isRunIntent(record) || !['recorded', 'pending'].includes(record.status) || !record.binding.admission
-      || record.proposal.runId !== create.identity.runId || JSON.stringify(proposalRunGraph(record.proposal.graph)) !== JSON.stringify(create.graph)
+      || record.proposal.runId !== create.identity.runId || JSON.stringify(proposalRunGraph(record.proposal.graph, record.binding.admission.agents)) !== JSON.stringify(create.graph)
       || encodeCommandProjection('actor', record.proposal.proposer) !== encodeCommandProjection('actor', create.actor)
       || JSON.stringify(record.binding) !== JSON.stringify(create.proposal)) throw ErrorRegistry.createError('RUN_PROPOSAL_COMMAND_CONFLICT');
     if (record.binding.admission.budgetSemantics) {

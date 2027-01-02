@@ -8,6 +8,8 @@ import type { AgentsCommandContext } from './context.js';
 import { agentTable, agentView, agentUseView, skillTable, skillView } from './render.js';
 import { agentsInputHelp, agentsWrite, type InputAction } from './write.js';
 import { SIGNER_ACTIONS, signersCommand, type SignerAction } from './signers.js';
+import { validPage, workLines } from '#surfaces/core/monitor/index.js';
+import { AGENT_CATALOG_LIMITS } from '#domain/index.js';
 import { agentStatsView } from './stats.js';
 import { EVOLUTION_ACTIONS, draftDefine, evolutionCommand, resolveSuggestion, type EvolutionAction } from './evolution.js';
 import { SETUP_STEPS, setupCommand, withdrawnAgentLines, type SetupStep } from './setup.js';
@@ -16,7 +18,7 @@ import limits from './limits.json' with { type: 'json' };
 
 const ACTIONS = ['inspect', 'skills', 'skill', 'use', 'define', 'define-skill', 'stats', 'setup', ...SIGNER_ACTIONS, ...EVOLUTION_ACTIONS] as const;
 type Action = typeof ACTIONS[number];
-interface Parsed { action: Action | null; words: string[]; scope?: string; language?: string; input?: string; principal?: string; label?: string; workClass?: string; suggestion?: string;
+interface Parsed { page?: string; action: Action | null; words: string[]; scope?: string; language?: string; input?: string; principal?: string; label?: string; workClass?: string; suggestion?: string;
   fromSuggestion?: string; id?: string; task?: string; revision?: string; json: boolean; help: boolean; schema?: true; example?: true; status?: true; verbose?: true; step?: string }
 /** How many words each action takes (`optional`: at most that many) and whether it needs `--input` (null: the bare agent list); S8-5 `enrol-signer`
  * takes `--label` and optionally `--principal` (absent: the scope's scorecard aggregator); S8-4 standing cards take `--work-class` (and optionally `--suggestion`), a define may come `--from-suggestion` with `--id`. */
@@ -40,6 +42,10 @@ function parse(argv: readonly string[]): Parsed {
     if (!key.startsWith('-')) { result.words.push(key); continue; }
     if (seen.has(key)) throw ErrorRegistry.createError('CLI_USAGE'); seen.add(key);
     if (key === '--help') result.help = true;
+    else if (key === '--page' && (result.action === null || result.action === 'stats')) {
+      const value = argv[++index]; if (!value || !validPage(value)) throw ErrorRegistry.createError('CLI_USAGE');
+      result.page = value;
+    }
     else if (key === '--json') result.json = true;
     else if (key === '--no-color') continue;
     else if ((key === '--schema' || key === '--example') && shape.file) result[key === '--schema' ? 'schema' : 'example'] = true;
@@ -102,11 +108,25 @@ export async function agentsCommand(argv: readonly string[], context: AgentsComm
     show(preview, () => agentUseView(preview, locale));
     return;
   }
-  if (args.action === 'stats') {
-    const view = await context.inspectAgentStats?.(root, { schemaVersion: 1, scopeId, ...(args.words[0] ? { agentId: args.words[0] } : { limit: limits.list.limit }) }, options);
+  if (args.action === 'stats' || (args.action === null && context.inspectAgentStats)) {
+    const view = await context.inspectAgentStats?.(root, { schemaVersion: 1, scopeId, page: Number(args.page ?? 1), limit: AGENT_CATALOG_LIMITS.workPageSize,
+      ...(args.action === null ? { listing: true } : {}), ...(args.words[0] ? { agentId: args.words[0] } : {}) }, options);
     if (!view) throw ErrorRegistry.createError('AGENT_CATALOG_UNAVAILABLE');
     if (view.status === 'not-found') throw ErrorRegistry.createError('AGENT_CATALOG_NOT_FOUND');
-    show(view, () => agentStatsView(view, locale));
+    if (args.action === 'stats') { show(view, () => agentStatsView(view, locale)); return; }
+    const { listing, firstSetup, ...stats } = view;
+    if (!listing) throw ErrorRegistry.createError('AGENT_CATALOG_UNAVAILABLE');
+    if (!args.json && listing.items.length) lines.push(...await withdrawnAgentLines(context, root, scopeId, options, locale));
+    if (!args.json && !view.catalogIssue && view.page === 1 && !listing.items.length) {
+      lines.push(t('agents.none', {}, locale));
+      if (await firstAgentsInstallable(context.agentPackage, root, scopeId, options)) lines.push(t('agentsetup.hint', { scope: scopeId }, locale));
+      else if (firstSetup) {
+        const rights = context.agentPackage?.rights;
+        if (!rights || await rights(root, scopeId, options).then(value => value.install && value.trust, () => false))
+          lines.push(t('agentwork.firstSetup', { scope: scopeId }, locale));
+      }
+    }
+    show({ ...listing, ...stats }, () => [...workLines(view, locale), ...(listing.items.length ? [agentTable(listing.items, listing.standings, locale, context)] : [])].join('\n'));
     return;
   }
   if (args.action === 'inspect' || args.action === 'skill') {

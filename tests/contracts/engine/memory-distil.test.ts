@@ -166,8 +166,11 @@ describe('distil: rules, gate, screening, bounds (§4.1–§4.5)', () => {
     expect(await application.distil(source({ workClass: { id: 'docs', family: 'docs', risk: 'low' } }), { mode: 'live' })).toMatchObject({ status: 'skipped', reason: 'work-class' });
   });
   it('N8: a known secret or a pattern secret refuses the candidate; hidden characters are quarantined; each is one alert', async () => {
-    for (const [answer, code] of [['Anahtar: sk-live-TOPSECRET-VALUE-0001', 'MEMORY_CANDIDATE_SECRET'], [`Onay kuyruğu${String.fromCodePoint(0xe0069, 0xe0067, 0xe006e)}`, 'MEMORY_CANDIDATE_QUARANTINED']] as const) {
-      const { application, store } = app({ principal: distiller, knownSecrets: ['sk-live-TOPSECRET-VALUE-0001'] });
+    const registered = ['sk', 'live', 'TOPSECRET', 'VALUE', '0001'].join('-');
+    for (const [answer, code] of [['Anahtar: ' + registered, 'MEMORY_CANDIDATE_SECRET'],
+      ['Fatura bağlantısı: hf_' + 'Fake'.repeat(8) + '99', 'MEMORY_CANDIDATE_SECRET'],
+      [`Onay kuyruğu${String.fromCodePoint(0xe0069, 0xe0067, 0xe006e)}`, 'MEMORY_CANDIDATE_QUARANTINED']] as const) {
+      const { application, store } = app({ principal: distiller, knownSecrets: [registered] });
       const outcome = await application.distil(source({ inputAnswer: { question: 'Hangi değer?', answer } }), { mode: 'live' });
       expect(outcome).toMatchObject({ status: 'extracted', proposed: 0, refused: [{ ruleId: 'E1', code }], alerts: [{ key: 'memory.alert.screening' }] });
       expect(store.rows.size).toBe(0);

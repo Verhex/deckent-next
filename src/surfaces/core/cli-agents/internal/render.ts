@@ -1,3 +1,4 @@
+import { workClassText } from '#surfaces/core/monitor/index.js';
 import { t, type Locale } from '#platform/index.js';
 import type { AgentContent, AgentDefinition, AgentStanding, ReadableSkillDefinition } from '#domain/index.js';
 import type { AgentListing } from '#engine/index.js';
@@ -37,7 +38,8 @@ function forest(items: readonly AgentDefinition[]): readonly (readonly [AgentDef
 /** Each WorkClass with the agent's standing beside it: a retired agent stays listed and says so, without one more column at 80 cells. */
 const listedWorkClasses = (item: AgentDefinition, standings: AgentListing['standings'], locale: Locale) => item.content.workClasses.map(workClass => {
   const row = standings.find(value => value.agentId === item.agentId && value.workClass === workClass);
-  return row ? `${workClass} (${standingLabel(row.standing, locale)})` : workClass;
+  const label = workClassText(workClass, locale);
+  return row ? `${label} (${standingLabel(row.standing, locale)})` : label;
 }).join(', ');
 export function agentTable(items: readonly AgentDefinition[], standings: AgentListing['standings'], locale: Locale, context: AgentsCommandContext): string {
   const now = Date.now();

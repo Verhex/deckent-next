@@ -315,7 +315,7 @@ export function WorklineApp(props: WorklineProps) {
   // A permitted part can be ready before its Run ends. On reopen it belongs in the count, without a new offer or preview.
   const deliveryRuns = useMemo(() => completion.tracked.filter(item => !item.restored || item.run.state.kind === 'terminal').map(item => item.run), [completion.tracked]);
   const drafting = useRef(Boolean(props.initialDraft?.text)), freeForCard = useRef<OrderCardReady>(() => false);
-  const deliveries = useDeliveryWindows({ port: props.delivery?.port, labels: labels.delivery, runs: deliveryRuns, ledger, freeForCard: () => freeForCard.current(), subscribe: props.permitDelivered, notice: text => push([notice('info', text)]), summary: (text, level) => push([systemSummaryEntry(text, level)]),
+  const deliveries = useDeliveryWindows({ port: props.delivery?.port, labels: labels.delivery, runs: deliveryRuns, ledger, freeForCard: () => freeForCard.current(), subscribe: props.permitDelivered, notice: text => push([notice('info', text)]), summary: (text, level, title) => push([systemSummaryEntry(text, level, title)]),
     errorText, position: labels.work?.window.position ?? '{from}-{to}/{total}', known: props.knownSecrets, confirmTimeoutMs: props.delivery?.confirmTimeoutMs ?? 0, followMs: ledger?.workerHeartbeatMs ?? pollMs, redo: text => setDraft(last => ({ seq: (last?.seq ?? 0) + 1, entry: { text, pastes: [] } })) });
   // Restoring the strip does not add another session's work to a model prompt.
   const localRuns = useMemo(() => completion.tracked.filter(item => !item.restored), [completion.tracked]);
@@ -499,7 +499,7 @@ export function WorklineApp(props: WorklineProps) {
   const pickDelivery = async (execution: LocalExecution, shown: readonly DeliveryTarget[], older: readonly DeliveryTarget[]) => {
     const words = labels.delivery!;
     const pick = async (targets: readonly DeliveryTarget[], more: number) => panel.pick(execution, { kind: 'job-picker', title: words.pickerTitle, rows: [...targets.map(target =>
-      [span(projectHumanPickerText(target.title, props.knownSecrets).label, { bold: target.setAside === undefined }), span(` · ${shortId(target.runId)} · ${target.taskId}`, { role: 'muted' })]),
+      [{ text: target.title, workTitle: true, bold: target.setAside === undefined }, span(` · ${shortId(target.runId)} · ${target.taskId}`, { role: 'muted' })]),
     ...(more ? [[span(fillTemplate(words.older, { count: more }), { role: 'muted' })]] : [])] }, Array.from({ length: targets.length + (more ? 1 : 0) }, (_, index) => String(index)));
     return pickWaiting(shown, older, execution.signal, pick);
   };
@@ -861,16 +861,16 @@ export function WorklineApp(props: WorklineProps) {
         const reading = { kind: 'job-picker' as const, title: words.reading, rows: [] }, opened = panel.pick(execution, reading, ['ready']);
         const list = (async () => {
           const runs = [...await loadDeliveryRunViews(ledger, deliveries.pending.map(item => item.runId)), ...completion.tracked.map(item => item.run)];
-          return foldDeliveries(await deliveries.offered(deliveries.candidates(runs)), runs, deliveries.pending.map(item => item.key));
+          return foldDeliveries(await deliveries.offered(deliveries.candidates(runs)), runs, deliveries.pending.map(item => item.key), stepLocale);
         })();
         const ready = () => { const now = panel.controller.snapshot(); if (panel.presentation(now) === reading) panel.choose(now.picker?.pickerHandle, 'ready'); };
         list.then(ready, ready);
         if (await opened === null) return true;
-        const { shown, older } = await list;
+        const { shown, older, blocked } = await list, message = blocked.length ? blocked.join('\n') : words.none;
         if (!shown.length && !older.length) {
-          await panel.pick(execution, { kind: 'window', title: words.pickerTitle, body: [words.none], hints: labels.work?.jobs?.hints ?? '', confirm: false }, ['close']);
-          push([systemSummaryEntry(words.none)]); return true;
-        }
+          await panel.pick(execution, { kind: 'window', title: words.pickerTitle, body: message.split('\n'), hints: labels.work?.jobs?.hints ?? '', confirm: false }, ['close']);
+          push([systemSummaryEntry(message)]); return true;
+        } else if (blocked.length) push([systemSummaryEntry(message)]);
         const picked = await pickDelivery(execution, shown, older);
         if (picked && !execution.signal.aborted) deliveries.open(picked, 'foreground');
       } catch (error) { push([notice('error', errorText(error))]); }
@@ -916,7 +916,7 @@ export function WorklineApp(props: WorklineProps) {
     if (LINE_PORT_COMMANDS.has(slash.command) || (isInspectSlashCommand(slash.command) && (slash.command !== 'status' || lineCommands['status']))) {
       const lines = lineCommands[slash.command];
       // One notice for the whole answer, so its level words (`Info: `) open the answer once instead of every line.
-      try { push([notice('info', (lines ? await lines(slash.args) : [fillTemplate(labels.commandUnavailable, { part: slash.command })]).join('\n'))]); }
+      try { push([notice('info', (lines ? await lines(slash.args) : [fillTemplate(labels.commandUnavailable, { part: slash.command })]).join('\n'), slash.command === 'agents' ? 'agent-work' : 'notice')]); }
       catch (error) { push([notice('error', errorText(error))]); }
       return true;
     }

@@ -66,6 +66,11 @@ async function recording(cli: Cli, mode: string) {
   let framed = (cli === 'codex' ? wire.at(-2).item.text : wire.at(-1).result) as string;
   const terminal = cli === 'codex' ? wire.at(-2).item : wire.at(-2).message.content[0];
   const finish = wire.at(-1);
+  if (mode === 'ordinary-work') {
+    framed = framed.replace('Durable business readback', 'Check apiKey = config.apiKey and ' + ['sk', 'SK'].join('-'));
+    terminal.text = framed;
+    if (cli === 'claude') finish.result = framed;
+  }
   if (mode === 'whitespace-D') {
     framed = framed.replace('\n', '\n \n') + '\t\n';
     terminal.text = framed;
@@ -305,9 +310,12 @@ async function replay(cli: Cli, mode: string) {
       if (rejection && 'field' in rejection && rejection.field) check = 'agent-surface:' + rejection.field;
     } catch (error) {
       const issue = error as Error & { code?: string; params?: { reason?: string } };
-      if (!['BRAIN_SAME_TURN_REFUSED', 'HEADLESS_OUTCOME_UNKNOWN'].includes(issue.code ?? issue.message)) unexpected = error;
+      if (mode === 'redacted-D') {
+        expect(issue).toMatchObject({ code: 'WORK_TEXT_SECRET_REFUSED', params: { taskId: 'task', field: 'criterionDefinitions[0].description' } });
+        expect(JSON.stringify(issue)).not.toContain('Durable business readback');
+      } else if (!['BRAIN_SAME_TURN_REFUSED', 'HEADLESS_OUTCOME_UNKNOWN'].includes(issue.code ?? issue.message)) unexpected = error;
       failure = issue.message;
-      reason = issue.params?.reason;
+      reason = issue.code === 'WORK_TEXT_SECRET_REFUSED' ? issue.code : issue.params?.reason;
     } finally {
       // The driver reports a stopped guard turn by its bare field (main, PR #168) and a planning refusal with the surface prefix: compare one form.
       const reported = driver.refusalCheck();
@@ -363,6 +371,13 @@ async function replay(cli: Cli, mode: string) {
     failure, reason, check, selectedMessage: terminalCheck.mock.calls[0]?.[1].messageId, refusal: planning.refusal };
 
 }
+it('retains the exact ordinary work draft on the native chat path', async () => {
+  const result = await replay('claude', 'ordinary-work');
+  expect(result.draft).toContain('config.apiKey');
+  expect(result.proposals).toHaveLength(1);
+  expect(result.selected).toBe(result.draft);
+});
+
 it('binds K1 preparation to the recorded terminal message and finalizes the exact recorded draft on both drivers', async () => {
   for (const cli of ['codex', 'claude'] as const) {
     for (const mode of ['current-custody', 'bridge-replay', 'whitespace-D', ...(cli === 'claude' ? ['same-id-blocks', 'optional-fields-absent'] : [])]) {
@@ -434,7 +449,7 @@ it('binds the first local Codex turn id even when it arrives after turn.started'
 });
 
 const sharedRefusals = {
-  unsettled: 'preparation-unsettled', 'redacted-D': 'stale-terminal',
+  unsettled: 'preparation-unsettled', 'redacted-D': 'WORK_TEXT_SECRET_REFUSED',
   'stream-redaction': 'completion-unknown', 'extra-json': 'stale-terminal', middle: 'stale-terminal',
   suffix: 'stale-terminal', 'wrong-token': 'stale-terminal', 'stderr-truncated': 'output-truncated',
   exit: 'native-failed', cancel: 'cancelled', limit: 'output-truncated', truncated: 'output-truncated',

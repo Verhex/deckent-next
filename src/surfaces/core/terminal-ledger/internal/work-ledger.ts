@@ -49,6 +49,7 @@ export type WorkLedgerRunEntry = Readonly<{
   readonly runState: RunView['state'];
   readonly taskPhases: string;
   readonly needsExitReconciliation?: true;
+  readonly workTextHidden?: RunView['workTextHidden'];
   readonly progression?: RunProgressionDiagnostic | undefined;
   readonly observedAtMs?: number;
 }>;
@@ -78,6 +79,8 @@ export type WorkLedgerNoticeEntry = Readonly<{
   readonly level: 'info' | 'warning' | 'error';
   readonly text: string;
   readonly identity?: ModelProviderLabel;
+  /** In-memory presentation only. The rest of the notice keeps record masking. */
+  readonly workTitle?: Readonly<{ start: number; end: number }>;
 }>;
 
 export type WorkLedgerEntry = WorkLedgerChatEntry | WorkLedgerRunEntry | WorkLedgerWorkerEntry | WorkLedgerNoticeEntry;
@@ -105,6 +108,7 @@ export function runViewToLedgerEntry(run: ObservedRun, entryId: string): WorkLed
     runState: run.state,
     taskPhases: phaseSummary(run),
     ...(needsExitReconciliation(run) ? { needsExitReconciliation: true as const } : {}),
+    ...(run.workTextHidden && { workTextHidden: run.workTextHidden }),
     ...(run.progression ? { progression: run.progression } : {}),
   });
 }
@@ -163,6 +167,6 @@ export function ledgerEntrySummary(entry: WorkLedgerEntry): string {
   return entry.text.slice(0, 80);
 }
 
-export function notice(level: 'info' | 'warning' | 'error', text: string): WorkLedgerEntry {
-  return Object.freeze({ schemaVersion: WORK_LEDGER_SCHEMA_VERSION, kind: 'notice' as const, id: 'notice', level, text });
+export function notice(level: 'info' | 'warning' | 'error', text: string, id: 'notice' | 'agent-work' = 'notice'): WorkLedgerEntry {
+  return Object.freeze({ schemaVersion: WORK_LEDGER_SCHEMA_VERSION, kind: 'notice' as const, id, level, text });
 }

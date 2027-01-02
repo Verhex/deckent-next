@@ -3,3 +3,4 @@ export type { TaskEvaluation, TaskEvaluationModel } from './internal/evaluation.
 export { applyTaskEvaluation } from './internal/apply.js';
 
 export { bindTaskAcceptance } from './internal/acceptance.js';
+export { readReviewVerdict, reviewSource } from './internal/review.js';

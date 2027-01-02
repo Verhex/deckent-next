@@ -89,3 +89,11 @@ it('keeps partial delivery but stops waiting once the last pending task is set a
   expect(summary[1]).toContain('Kısmi teslim');
   expect(summary[0]).toContain('0 beklemede · 0 tamam · 1 durdu');
 });
+
+it('names the exact interrupted file delivery in a scope summary without guessing a task', () => {
+  const source = evidence(accepted([{ id: 'a', work: true }]), [done('a', {}, { patchRecorded: true })]);
+  const delivery = { schemaVersion: 2, application: 'working-tree', state: 'rolling-back', commandId: 'delivery-1', commit: null } as const;
+  const run = projectMonitorRun({ ...source, run: { ...source.run, delivery, deliveryReceipts: [{ identity: identity('a'), receipt: delivery }] } });
+  const snapshot = { ...emptySnapshot, installs: [{ ...emptySnapshot.installs[0]!, scopeIds: ['s'], runs: [run] }] };
+  expect(scopeRunSummary(snapshot, 's', 'tr').join('\n')).toContain('deckent task integration-rollback --scope s --run r --delivery-command-id delivery-1');
+});

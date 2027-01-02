@@ -9,10 +9,11 @@ import { loadConfiguredScopeContext } from '#composition/core/scoped-request/ind
 import { queryFailure } from '#composition/core/query-errors/index.js';
 import { hubStorage } from './application.js';
 
-const SHIPPED = fileURLToPath(new URL('../../../../../assets/agent-catalog/first-agents.bundle.json', import.meta.url));
-const shippedPackage = () => readFile(SHIPPED).catch((error: NodeJS.ErrnoException) => { if (error.code === 'ENOENT') return null; throw error; });
+const ASSETS = new URL('../../../../../assets/agent-catalog/', import.meta.url);
+/** This build's package, or an earlier `version` it ships only to put a kept copy back. */
+const shippedPackage = (version?: string) => readFile(fileURLToPath(new URL(version === undefined ? 'first-agents.bundle.json' : `first-agents-earlier/${version}.bundle.json`, ASSETS))).catch((error: NodeJS.ErrnoException) => { if (error.code === 'ENOENT') return null; throw error; });
 /** Code-level seam for contract tests only: the host passes nothing, and no option, setting, flag or environment value reaches it. */
-export interface FirstPackagePorts { readonly product?: BuiltinAgentPackage; readonly readPackage?: () => Promise<Uint8Array | null> }
+export interface FirstPackagePorts { readonly product?: BuiltinAgentPackage; readonly readPackage?: (version?: string) => Promise<Uint8Array | null> }
 export interface FirstPackageCommand { readonly scopeId: string; readonly commandId: string; readonly previewDigest: string }
 
 const personAtTerminal: AuthorityWitness = { attest: () => attestLocalInteractiveTerminal() };
@@ -42,7 +43,7 @@ export const installFirstPackage = (root: string, command: FirstPackageCommand, 
 /** `agents setup --verbose`: the signed persona and skill texts a person may read before the cards. Read from the verified package only. */
 export async function readFirstPackageText(root: string, scopeId: string, options: ConfigLoadOptions = {}, ports: FirstPackagePorts = {}): Promise<readonly { readonly kind: 'agent' | 'skill'; readonly id: string; readonly text: string }[]> {
   const { state } = await inspectFirstPackage(root, scopeId, options, ports);
-  if (state !== 'untrusted' && state !== 'ready') return [];
+  if (state !== 'untrusted' && state !== 'ready' && state !== 'upgrade') return [];
   try {
     const bundle = verifyBuiltinPackage(ports.product ?? FIRST_AGENT_PACKAGE, await (ports.readPackage ?? shippedPackage)() ?? new Uint8Array());
     return bundle.manifest.items.map(item => item.kind === 'agent' ? { kind: item.kind, id: item.agentId, text: item.persona } : { kind: item.kind, id: item.skillId, text: hubSkillContentOf(bundle, item).text });

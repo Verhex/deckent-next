@@ -3,6 +3,14 @@ import * as bridge from '#adapters/core/native-connection/index.js';
 import { compileNativeCodingDockerProfile, resolveDockerTaskProfile, readLocalOsOwner } from '#adapters/index.js';
 
 const report = { schemaVersion: 1, summary: 'Done', changedFiles: ['note.txt'], checks: [{ command: 'npm test', outcome: 'passed' }], openIssues: [] };
+it('offers a verdict only to the independent reviewer in both report channels', () => {
+  for (const reviewer of [false, true]) {
+    const schema = bridge.finalReportJsonSchema(reviewer);
+    expect(Object.hasOwn(schema.properties, 'review')).toBe(reviewer);
+    expect(schema.required.includes('review')).toBe(reviewer);
+    expect(bridge.finalReportTextInstruction('en', reviewer).includes('"review"')).toBe(reviewer);
+  }
+});
 const template = { id: 'coding', version: 1, adapter: { id: 'docker', version: 2 }, parameters: {
   argv: ['unused'], imageId: 'sha256:' + 'a'.repeat(64), memoryBytes: 268435456, pids: 64, cpus: 1,
   logMaxSizeKiB: 64, logMaxFiles: 2, tmpBytes: 16777216, deadlineMs: 20000, controlTimeoutMs: 10000, outputBytes: 65536,

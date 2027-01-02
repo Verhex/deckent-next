@@ -37,13 +37,13 @@ async function fixture(c: TestContext) {
   await app.register(admin, key(publisher, 'publisher')); await app.register(admin, key(reviewer, 'reviewer'));
   return { path, options, ...opened, app, ports, key, deny: () => { grant = false; }, allow: () => { grant = true; } };
 }
-function bundle(version = '1.0.0', text = 'Compare the invoice and order.') {
+function bundle(version = '1.0.0', text = 'Compare the invoice and order.', title = 'Invoice') {
   const metadata = { name: 'invoice', description: 'Match invoices.', text };
   const bytes = Buffer.from(buildHubSkillDocument(metadata)), note = Buffer.from('order reference');
   const files = [{ path: 'SKILL.md', mediaType: 'text/markdown', size: bytes.length, digest: sha256(bytes) },
     { path: 'references/ürün notu.txt', mediaType: 'text/plain', size: note.length, digest: sha256(note) }];
   const contentDigest = skillContentV2Digest({ ...metadata, files });
-  const built = buildHubPackage({ schemaVersion: 1, packageId: 'acme/invoice', version, kind: 'skill', title: 'Invoice', description: 'Match invoices.', license: 'Apache-2.0',
+  const built = buildHubPackage({ schemaVersion: 1, packageId: 'acme/invoice', version, kind: 'skill', title, description: 'Match invoices.', license: 'Apache-2.0',
     items: [{ kind: 'skill', skillId: 'invoice', name: 'invoice', description: metadata.description, entry: 'SKILL.md', files,
       signature: { keyId: publisher.keyId, algorithm: 'ed25519', value: publisher.sign(skillSignatureV2Message({ skillId: 'invoice', contentDigest })).toString('base64') } }],
     dependencies: [], provenance: { origin: 'person', authoredBy: { kind: 'person', label: 'Publisher' }, sourceRevision: 'r1' },
@@ -54,6 +54,13 @@ function bundle(version = '1.0.0', text = 'Compare the invoice and order.') {
     value: publisher.sign(hubPackageSignatureMessage(built.manifest, envelope, signature)).toString('base64') }] }, files: [{ path: 'skills/invoice/SKILL.md', bytes }, { path: 'skills/invoice/references/ürün notu.txt', bytes: note }] };
 }
 const publish = (f: Awaited<ReturnType<typeof fixture>>, b = bundle()) => f.app.publish(context, b.manifest, b.envelope, b.files);
+it('refuses escaped line-start secrets in a signed manifest before publishing', async c => {
+  const f = await fixture(c);
+  for (const value of ['gh' + 'p_fixture', 'ASIA' + 'A'.repeat(16)]) {
+    await expect(publish(f, bundle(undefined, undefined, 'Invoice\n' + value))).rejects.toThrow(code('HUB_SECRET_REFUSED'));
+  }
+  expect(await f.store.skills('', 50)).toEqual([]);
+});
 function review(row: HubStoredVersion, s = reviewer): HubPackageSignature {
   const sig = { role: 'reviewer' as const, reviewLevel: 'moderated', signedAtMs: 200 };
   return { ...sig, keyId: s.keyId, algorithm: 'ed25519', value: s.sign(hubPackageSignatureMessage(row.manifest, row.envelope, sig)).toString('base64') };

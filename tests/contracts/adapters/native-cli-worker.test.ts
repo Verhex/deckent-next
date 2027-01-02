@@ -367,6 +367,18 @@ it('K12: uncertain process or effects cannot produce terminal success or release
   await expect(p.supervisor.release(request)).rejects.toThrow('SUPERVISOR_NOT_TERMINAL'); expect(f.release).not.toHaveBeenCalled();
   const fresh = await prepared(); expect(await fresh.supervisor.observe(request)).toMatchObject({ result: { kind: 'unknown', reasonCode: 'NATIVE_WORKER_CUSTODY_UNKNOWN' } }); await fresh.supervisor.close();
 });
+it('preserves ordinary work and masks the configured value in a native worker question', async () => {
+  const f = fixture(), secret = 'configured-question-value', sample = 'When token === null compare ';
+  f.ports.driver = async input => ({ tools: input.tools, close: async () => {}, async run() {
+    return { termination: 'confirmed', status: 'completed', text: JSON.stringify({ ...report,
+      exit: { schemaVersion: 1, kind: 'needs-input', question: sample + secret + ' and ' + secret.replace('question', 'ques\ntion') + ', password=' + 'hunter2xyz' } }) };
+  } });
+  const p = await prepared(f, undefined, { knownSecrets: snapshotKnownSecrets([{ name: 'CONFIG', value: secret }]) });
+  const output = await p.supervisor.execute(request);
+  expect(output.stdout.includes(secret)).toBe(false);
+  expect(JSON.parse(output.stdout).report.exit.question).toBe(sample + '[REDACTED] and [REDACTED], password=[REDACTED]');
+  await p.supervisor.release(request);
+});
 it('K12: echoed bridge authority is redacted from retained output and a changed request cannot acquire capacity', async () => {
   const f = fixture(); let token = '';
   f.ports.driver = async input => ({ tools: input.tools, close: async () => {}, async run(bridge) {

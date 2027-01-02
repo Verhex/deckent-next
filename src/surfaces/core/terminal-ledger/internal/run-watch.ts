@@ -9,7 +9,7 @@ export function runWatchFingerprint(run: ObservedRun): string {
   const phases = new Map<string, number>();
   for (const task of run.tasks) phases.set(task.phase, (phases.get(task.phase) ?? 0) + 1);
   const phaseKey = [...phases.entries()].map(([phase, count]) => `${phase}:${count}`).join(' ');
-  return `${run.revision}|${run.cancellationRequested}|${phaseKey}|${diagnosticKey(run.progression)}`;
+  return `${run.revision}|${run.cancellationRequested}|${phaseKey}|${diagnosticKey(run.progression)}|${run.workTextHidden ?? ''}`;
 }
 
 export function newRunLedgerEntries(
@@ -39,7 +39,7 @@ export function freshRunCards(
   const next = new Map(seen);
   const fresh: WorkLedgerRunEntry[] = [];
   for (const card of cards) {
-    const fingerprint = `${card.revision}|${card.cancellationRequested}|${card.taskPhases}|${diagnosticKey(card.progression)}`;
+    const fingerprint = `${card.revision}|${card.cancellationRequested}|${card.taskPhases}|${diagnosticKey(card.progression)}|${card.workTextHidden ?? ''}`;
     if (next.get(card.runId) === fingerprint) continue;
     next.delete(card.runId);
     next.set(card.runId, fingerprint);

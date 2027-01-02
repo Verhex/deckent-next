@@ -1,4 +1,4 @@
-import { redactForRecord, terminalSafeText, type KnownSecretSnapshot } from '#platform/index.js';
+import { displayWorkText, redactForRecord, terminalSafeText, type KnownSecretSnapshot } from '#platform/index.js';
 import registry from './human.json' with { type: 'json' };
 
 /**
@@ -7,7 +7,7 @@ import registry from './human.json' with { type: 'json' };
  * becomes `header: value` lines. A pipe gets natural widths (nothing cut, so `grep` sees whole values). No colour or escape sequence is
  * ever written, so NO_COLOR, `TERM=dumb` and pipes need no special case; ASCII terminals get ASCII rules and ellipses.
  */
-type CliTableColumn = Readonly<{ header: string; align?: 'left' | 'right'; shrink?: boolean }>;
+type CliTableColumn = Readonly<{ header: string; align?: 'left' | 'right'; shrink?: boolean; work?: boolean }>;
 export type CliTableStyle = Readonly<{ width: number; ascii: boolean }>;
 const GAP = 2, MIN_CELL = 4;
 const SEGMENTER = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
@@ -39,9 +39,10 @@ export function cliRecordText(text: string, known?: KnownSecretSnapshot): string
 }
 
 /** A cell as shown: known secrets and credential patterns redacted over the whole value first, terminal controls removed, one line, bounded. */
-export function safeCell(value: unknown, known?: KnownSecretSnapshot): string {
+export function safeCell(value: unknown, known?: KnownSecretSnapshot, work = false): string {
   const text = value === null || value === undefined ? '' : String(value);
-  return cut(redactForRecord(terminalSafeText(redactForRecord(text, known)), known).replace(/\s+/gu, ' ').trim(), registry.table.cellMax, '…');
+  const mask = work ? displayWorkText : redactForRecord;
+  return cut(mask(terminalSafeText(mask(text, known)), known).replace(/\s+/gu, ' ').trim(), registry.table.cellMax, '…');
 }
 
 /** Style from the output stream and environment: TTY width (pipe: unbounded), ASCII on dumb/Linux-console/non-UTF-8 terminals. */
@@ -66,7 +67,7 @@ function fit(natural: readonly number[], columns: readonly CliTableColumn[], wid
 
 export function renderCliTable(columns: readonly CliTableColumn[], rows: readonly (readonly unknown[])[], style: CliTableStyle, known?: KnownSecretSnapshot): string {
   const head = columns.map(column => safeCell(column.header));
-  const body = rows.map(row => columns.map((_, index) => safeCell(row[index], known)));
+  const body = rows.map(row => columns.map((column, index) => safeCell(row[index], known, column.work)));
   const natural = head.map((cell, index) => Math.max(textCells(cell), ...body.map(row => textCells(row[index]!))));
   const widths = fit(natural, columns, style.width), ellipsis = style.ascii ? '...' : '…';
   if (!widths) return body.map(row => row.map((cell, index) => `${head[index]}: ${cell}`).join('\n')).join('\n\n');

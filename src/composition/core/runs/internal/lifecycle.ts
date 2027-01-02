@@ -1,5 +1,7 @@
+import { protectRunText } from './result-view.js';
+import { workSecretContext, workTextProtection } from '#composition/core/secrets/index.js';
 import { bindWorkerRestart } from './restart.js';
-import { DeckentError, ErrorRegistry, automationMarker, resolveLocale, type ConfigLoadOptions, type IntegrityAuthority } from '#platform/index.js';
+import { DeckentError, ErrorRegistry, getConfigKnownSecrets, automationMarker, resolveLocale, type ConfigLoadOptions, type IntegrityAuthority } from '#platform/index.js';
 import { attestLocalInteractiveTerminal, localPrincipalChannel, localPrincipalPeer, openSqliteApprovalStore, openLocalIntegrityAuthority, openSqliteInventoryReader, type SqliteInventoryReader } from '#adapters/index.js';
 import { verifiedPrincipal, RunDecisionApprovalBroker, AuditApplication, DispatchPolicyAuthorization, RunLifecycleApplication, runLifecycleCommandSchema, runProgressionParkCommandSchema, runSafetyHoldOnceSchema, RunPolicyAuthorization, projectRunView, runQuerySchema, type RunQuery } from '#engine/index.js';
 import { openConfiguredLedger, loadConfiguredScopeContext } from '#composition/core/scoped-request/index.js';
@@ -90,10 +92,11 @@ async function applyLifecycle(projectRoot: string, input: unknown, options: Conf
         } }, verifier, authorization,
         { authorize: (identity, actor) => policy.authorizeIdentity('evaluate', identity, actor) }, audit => new AuditApplication(audit, integrity!),
         Date.now, config.runRuntime.parking.timeoutMs, document.revision, decisions,
-        { maxWaitMs: config.runRuntime.quotaRecovery.maxWaitMs, maxRewaits: config.runRuntime.quotaRecovery.maxRewaits });
+        { maxWaitMs: config.runRuntime.quotaRecovery.maxWaitMs, maxRewaits: config.runRuntime.quotaRecovery.maxRewaits }, getConfigKnownSecrets('action' in command && command.action === 'answer' ? (await workSecretContext(initial, options)).config : config));
       const receipt = maintain === 'park' ? await app.parkProgression(command) : maintain === 'nervous' ? await app.holdOnce('nervous', command) : maintain ? await app.advance(command) : await app.execute(command, undefined, channel, shown?.sentence ? shown.patch : undefined);
       if (!receipt) return null;
-      return Object.freeze({ schemaVersion: 1 as const, layout, lifecycle: { schemaVersion: 1 as const, commandId: receipt.commandId, run: projectRunView(receipt.snapshot) } });
+      const run = projectRunView(receipt.snapshot);
+      return Object.freeze({ schemaVersion: 1 as const, layout, lifecycle: { schemaVersion: 1 as const, commandId: receipt.commandId, run: maintain ? run : protectRunText(run, await workTextProtection(initial, options)) } });
       } finally { approvals?.close(); }
     } finally { store?.close(); }
   } catch (error) {

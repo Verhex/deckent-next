@@ -27,7 +27,7 @@ const patch: WorkspacePatch = { schemaVersion: 1, kind: 'workspace-patch', ident
   baseCommit: 'b'.repeat(40), snapshotDigest: 'd'.repeat(64), exclusions: { ...patchExclusions, excludedSegments: [...patchExclusions.excludedSegments], excludedPrefixes: [...patchExclusions.excludedPrefixes] },
   changes: [{ path: 'notes/in.txt', before: null, after: file('in\n') }] };
 const principal = { id: 'p', issuer: 'i', subject: 'u', assurance: 'os-user' as const, scopeIds: ['s'] };
-async function attempt(diverge = false, revokeAtClaim = false) {
+async function attempt(diverge = false, revokeAtClaim = false, reviewedMerge = false) {
   const bytes = new Map<string, Uint8Array>();
   let bound: { schemaVersion: 1; scopeId: string; digest: string; byteLength: number } | undefined, boundIdentity = identity;
   const artifacts = { async put(scopeId: string, value: Uint8Array) { const digest = patchDigest(value); bytes.set(digest, value); return { schemaVersion: 1 as const, scopeId, digest, byteLength: value.length }; },
@@ -51,11 +51,13 @@ async function attempt(diverge = false, revokeAtClaim = false) {
       prepares++;
       return { schemaVersion: 1 as const, kind: 'integration-candidate' as const, command: intent.command, patch: intent.patch, observation: intent.observation,
         workspace: 'candidate', snapshotDigest: 'a'.repeat(64), application: 'candidate-only' as const };
-    }, async verify() {} };
+    }, async verify() {}, ...(reviewedMerge && { effective: async () => ({ patch, merged: true as const, startsProven: true }) }) };
   const integrations = new WorkspaceIntegrationApplication(patches, target, verifier, authorization, artifacts, 65536);
   const preparation = createWorkspaceQueuePreparation({ bounds: { revalidations: 0 }, registry, bar, maxBytes: 65536, principal, artifacts, authorization, queue: { load: () => null } as never, async validate() {} },
     { async claimIntegration(intent) { if (revokeAtClaim) revoked = true; return { acquired: true, record: { intent, manifest: null } }; }, async finishIntegration() { finished++; },
-      async loadRun() { return original; }, async loadRunWorkspaceCustody() { return null; } }, patches, {
+      async loadRun() { return reviewedMerge ? { ...original, graph: { ...graph, tasks: [{ ...graph.tasks[0]!, workInput: {} },
+        { id: 'r', dependencies: ['task'], acceptanceCriteria: ['judge'] }], criterionDefinitions: [definition, { id: 'judge', evaluator: { id: 'independent-review' }, parameters: { maxCorrections: 1 } }] },
+        progress: [...original.progress, { taskId: 'r', phase: 'accepted' }] } as unknown as RunSnapshot : original; }, async loadRunWorkspaceCustody() { return null; } }, patches, {
       async target() { return target; },
       delivery: { async plan(_command, manifest, seen) { planned = seen; return { schemaVersion: 1 as const, baseCommit: seen.baseCommit, commit: 'c'.repeat(40), ref: `refs/deckent/deliveries/${'a'.repeat(64)}`, snapshotDigest: manifest.snapshotDigest }; } },
       async provider() { throw new Error('unused'); }, async withAdmission() { throw new Error('unused'); } });
@@ -167,4 +169,10 @@ describe('a coding template as the verification kind', () => {
     if (mutation === 'other registered profile') expect(() => check({ ...f, candidate: { ...f.candidate, profileFingerprint: '0'.repeat(64) } })).toThrow('CANDIDATE_MISMATCH');
     if (mutation === 'input approved later') expect(() => check({ ...f, expected: queueVerificationGraph(record, piece, coding(work('Another approved check.')), codingBar) })).toThrow('CANDIDATE_MISMATCH');
   });
+});
+
+it('refuses a real merge before a reviewed delivery enters verification or the person card', async () => {
+  const f = await attempt(false, false, true);
+  await expect(f.run()).rejects.toMatchObject({ code: 'AGENT_REVIEW_REQUIRED' });
+  expect(f.planned()).toBeUndefined();
 });

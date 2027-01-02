@@ -20,13 +20,19 @@ export interface ConfigSnapshot {
 export interface ConfigWriteInput {
   readonly keyPath: string; readonly value?: unknown; readonly layer?: ConfigLayer; readonly expect?: string | null;
   readonly principal: VerifiedPrincipal; readonly scopeId: string; readonly commandId: string;
+  /** CLI without a command id: return an identical pending request, never consume a previous decision. */
+  readonly reusePending?: true;
   /** The digest of the work class review the person said yes to; a write that moves a task kind to another class is refused without it. */ readonly classReview?: string;
 }
 export interface ConfigWriteResult {
   readonly keyPath: string; readonly layer: ConfigLayer; readonly beforeDigest: string | null; readonly afterDigest: string;
   readonly backupPath: string | null; readonly overridden: boolean;
 }
-/** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ export interface ConfigPlan { readonly document: Record<string, unknown>; readonly event: AuditEvent }
+/** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ export interface ConfigPlan {
+  readonly document: Record<string, unknown>;
+  /** Null means an already audited, byte-identical replay. Return the current result without replacing the file. */
+  readonly event: AuditEvent | null;
+}
 export interface ConfigDocumentPort {
   snapshot(layer: ConfigLayer): Promise<ConfigSnapshot>;
   publish(input: ConfigWriteInput, plan: (snapshot: ConfigSnapshot, assertHeld?: () => Promise<void>) => Promise<ConfigPlan>): Promise<ConfigWriteResult>;
@@ -54,8 +60,8 @@ export type ConfigWritePermission = Readonly<{ keyPath: string; layer: ConfigLay
 export type ConfigChangeSubject = Extract<ApprovalSubject, { kind: 'config-change' }>;
 export interface ConfigEntryDisplay { readonly inLayer: boolean; readonly dropped: readonly string[] | null; readonly oneFile: boolean }
 /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ export type ConfigApprovalAdmission =
-  | { readonly pending: { readonly approvalId: string; readonly revision: number; readonly expiresAt: number; readonly summary: string } }
-  | { readonly approved: { readonly approvalId: string; readonly actionDigest: string } };
+  | { readonly commandId?: string; readonly pending: { readonly approvalId: string; readonly revision: number; readonly expiresAt: number; readonly summary: string } }
+  | { readonly approved: { readonly approvalId: string; readonly actionDigest: string; used(): Promise<boolean> } };
 /**
  * T3 L2 CONFIG-APPROVAL (Jev 9181d2be): the policy decision under the current policy and the approval broker of exactly one change. Trusted
  * composition binds the principal's policy, the approval store and the card's words (the requester's language); no surface or model supplies them.

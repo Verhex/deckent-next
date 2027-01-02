@@ -1,6 +1,7 @@
+import { loadRunResults } from '#surfaces/index.js';
 import { awaitingDeliveryTask, DECKENT_OPERATION_LIMITS, workerKind, type DeckentJobRow, type DeckentOperationInput, type DeckentOperationAccess, type RunView } from '#engine/index.js';
 import { localPrincipalPeer, withLocalPrincipalChannel } from '#adapters/index.js';
-import { clockText, ErrorRegistry, shortId, type ConfigLoadOptions } from '#platform/index.js';
+import { clockText, ErrorRegistry, shortId, type Locale, type ConfigLoadOptions } from '#platform/index.js';
 import { inspectSurfaceAccess, inspectSurfaceRunChanges, inspectSurfaceRunIds } from '#composition/core/monitor/index.js';
 import { readConfiguredDeliveryRuns } from '#composition/core/runs/index.js';
 import { inspectConfiguredWorkers } from '#composition/core/worker-observation/index.js';
@@ -14,7 +15,7 @@ export const asPerson = <T>(work: () => Promise<T>) => withLocalPrincipalChannel
 /** The short name of a job: what was asked, never what a worker answered. */
 export const jobTitle = (run: RunView) => { const brief = run.tasks.map(task => task.taskBrief).find(value => value?.title ?? value?.task); return brief?.title ?? brief?.task ?? run.tasks[0]?.id ?? ''; };
 /** One job's delivery: its open rows, or the state of a delivery that is done. */
-export type JobDelivery = Readonly<{ multiple: boolean; unknownCheck: boolean; setAside: boolean; incomplete: boolean; status: RunView['deliveryStatus']; available: boolean; open: readonly Omit<DeckentJobRow<'deliveries.list'>, 'run' | 'title'>[]; delivered: string | undefined }>;
+export type JobDelivery = Readonly<{ rollback: 'complete' | 'pending' | null; rollbackText?: string | undefined; multiple: boolean; unknownCheck: boolean; setAside: boolean; incomplete: boolean; status: RunView['deliveryStatus']; available: boolean; open: readonly Omit<DeckentJobRow<'deliveries.list'>, 'run' | 'title'>[]; delivered: string | undefined }>;
 
 /**
  * The reads a first-run AI actor cannot make itself (they ask `attempt/read-output`), made as the person. This file is their only door: the raw views
@@ -22,7 +23,7 @@ export type JobDelivery = Readonly<{ multiple: boolean; unknownCheck: boolean; s
  * output could reach is an `output` field there and does not fit these types.
  */
 export function personJobReads(input: Readonly<{ projectRoot: string; scopeId: string; options: ConfigLoadOptions; access: DeckentOperationAccess; visible: (runId: string) => boolean;
-  maxEntries: number; pages: number; signal: AbortSignal; say: (value: string, max: number) => string }>) {
+  orderLocale?: Locale; maxEntries: number; pages: number; signal: AbortSignal; say: (value: string, max: number) => string }>) {
   const { projectRoot, scopeId, options, access, visible, say } = input;
   return Object.freeze({
     async runIds(select: 'all' | 'unfinished') {
@@ -54,6 +55,7 @@ export function personJobReads(input: Readonly<{ projectRoot: string; scopeId: s
      * one, or an attempt could not be checked. Missing data never reads as "no rule". A job that could not be read is absent. */
     async deliveries(ids: readonly string[]): Promise<ReadonlyMap<string, { readonly title: string; readonly waitingTitle: string | undefined; readonly revision: number; readonly delivery: JobDelivery | null }>> {
       const jobs = ids.filter(visible), runs = jobs.length ? await asPerson(() => readConfiguredDeliveryRuns(projectRoot, scopeId, jobs, options)).catch(() => []) : [];
+      const results = input.orderLocale ? await loadRunResults() : undefined;
       return new Map(runs.map(run => {
         const briefs = run.tasks.flatMap(task => task.resultBrief ?? []), queue = run.targetQueue?.records ?? [];
         // The view is chronological. A retry replaces the stopped ticket for this attempt on this target.
@@ -72,6 +74,9 @@ export function personJobReads(input: Readonly<{ projectRoot: string; scopeId: s
         const waitingTitle = head ? say(brief && (brief.title ?? brief.task?.split('\n')[0]) || head.identity.taskId, 200) : undefined;
         return [run.runId, { revision: run.revision, waitingTitle, title: say(jobTitle(run), 200), delivery: !checked ? null : {
           multiple: run.tasks.length > 1 || run.state.kind !== 'terminal', unknownCheck: run.tasks.some(task => task.decision?.reason === 'worker-check-unknown'), setAside: briefs.some(brief => !!brief.setAside),
+          ...(input.orderLocale && { rollbackText: results?.rollbackNotice(run, input.orderLocale) }),
+          rollback: briefs.some(brief => brief.runDelivery?.state === 'rolling-back') ? 'pending' as const
+            : run.tasks.some(task => task.resultBrief?.runDelivery?.state === 'rolled-back' && awaitingDeliveryTask(run, task)) ? 'complete' as const : null,
           incomplete: !!run.targetQueue?.truncated, status: run.deliveryStatus, available: run.tasks.some(task => awaitingDeliveryTask(run, task)), open, delivered: briefs.map(brief => brief.runDelivery?.state).find(Boolean) } }] as const;
       }));
     },

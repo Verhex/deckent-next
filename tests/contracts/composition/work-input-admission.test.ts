@@ -1,3 +1,5 @@
+import { setProjectSecret } from '#composition/core/secrets/index.js';
+import { ordinaryWork, localePath } from '../support/ordinary-work.js';
 import { witnessedModelActivation } from '../support/witnessed-model-activation.js';
 import { expectEmptyCostObservation } from '../support/run-cost-observation.js';
 import { runRefusalEvidence, expectOnlyUnappliedRunDecisions } from '../support/run-refusal-evidence.js';
@@ -8,7 +10,7 @@ import { hostname, tmpdir, userInfo } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { afterEach, describe, expect, it } from 'vitest';
-import { applyModelCatalog, createConfiguredRuntimeClient, createRun, inspectRun, proposeRun, reserveRunTasks, startConfiguredRuntimeService } from '../../../src/index.js';
+import { configuredApproval, inspectRunProposal, applyModelCatalog, createConfiguredRuntimeClient, createRun, inspectRun, proposeRun, reserveRunTasks, startConfiguredRuntimeService } from '../../../src/index.js';
 import { queryFailure } from '#composition/core/query-errors/index.js';
 import { executionProfileFingerprint, verifyAdoption } from '#engine/index.js';
 import { inspectMonitor } from '#composition/index.js';
@@ -18,10 +20,10 @@ import { changeConfiguredWorkerInstructionTrust, classifyConfiguredRunSpending, 
 import { admittedToolchains } from '../../../src/engine/core/toolchain-currency/index.js';
 import { assertNativeWorkerBinding, compileNativeCodingDockerProfile, FileArtifactStore, gitRefFileSource, nativeCodingTemplateBase, openHostProjectInstructionReader, openSqliteAttemptStore, readLocalOsIdentity,
   resolveNativeCliWorkerProfile } from '#adapters/index.js';
-import { bindTaskAcceptance, encodeExecutionProfileDefinition, readWorkerModelPin, validateTaskGraph, workerTaskParameters, TASK_GRAPH_SCHEMA_VERSION, type AttemptIdentity } from '#domain/index.js';
+import { approvalRecordSchema, bindTaskAcceptance, encodeExecutionProfileDefinition, readWorkerModelPin, validateTaskGraph, workerTaskParameters, TASK_GRAPH_SCHEMA_VERSION, type AttemptIdentity } from '#domain/index.js';
 import { ErrorRegistry, clearConfigCache, globalConfigOptions, prepareProductDirectory, readGlobalFolder } from '#platform/index.js';
 import { seedCatalog, SEED_CHANNEL } from '../support/model-catalog.js';
-import { brainProposalCardLines, brainProposalLines } from '#surfaces/core/run-planning/index.js';
+import { pendingWorkTitle, brainProposalCardLines, brainProposalLines } from '#surfaces/core/run-planning/index.js';
 import { loadMonitorSurface } from '#surfaces/core/monitor/index.js';
 import { replaceFolder } from '../support/target-swap.js';
 import { custodyProfiles, dispatchAdmission, grantTestLaunch } from '../support/custody.js';
@@ -205,6 +207,13 @@ describe('task graph v3 work input (domain)', () => {
 });
 
 describe.skipIf(process.platform === 'win32')('K3 work input admission through the real composition', () => {
+  it('admits ordinary work through the direct graph and preserves the locale path', async () => {
+    const f = await seeded();
+    await createRun(f.project, run('r', 'coding', workInput(undefined, { task: ordinaryWork, scope: { paths: [localePath] } })), f.options);
+    const { run: view } = await inspectRun(f.project, { schemaVersion: 1, scopeId: 's', runId: 'r' }, f.options);
+    expect(JSON.stringify(f.snapshotProfile('r'))).toContain(localePath);
+    expect(view.tasks[0]!.taskBrief!.task).toContain('token === null');
+  });
   it('compiles task inputs with class effort while preserving prepared prompt and work bounds', async () => {
     const assigned = { schemaVersion: 2, task: TASK, scope: { paths: PATHS }, acceptance: ACCEPTANCE, workClass: 'small' };
     const f = await seeded({ ...registry, kinds: [
@@ -354,6 +363,14 @@ describe.skipIf(process.platform === 'win32')('K3 work input admission through t
     const f = await seeded(); const observer = { async onPage() {}, async onError() {} };
     const service = await startConfiguredRuntimeService(f.project, observer, f.options); const client = createConfiguredRuntimeClient(f.project, f.options);
     try {
+      const key = 'glpat-' + 'Z'.repeat(20), { id, issuer, subject } = readLocalOsIdentity();
+      const proposed = { ...run('svc-secret', 'coding', workInput(undefined, { task: 'Use ' + key })), proposalId: 'svc-proposal',
+        proposer: { id, issuer, subject }, source: { kind: 'human' }, budgetCeiling: { currency: 'USD', limitMinorUnits: 200 }, requiredPermissions: [] };
+      for (const send of [() => client.createRun(run('svc-secret', 'coding', workInput(undefined, { task: key }))), () => client.proposeRun(proposed)]) {
+        const failure = await send().then(() => null, (error: unknown) => error);
+        expect(failure).toMatchObject({ code: 'WORK_TEXT_SECRET_REFUSED', params: { taskId: 't', field: 'workInput.task' } });
+        expect(JSON.stringify(failure)).not.toContain(key);
+      }
       await expect(client.createRun(run('svc-alias', 'coding', workInput('opus')))).rejects.toMatchObject({ code: 'WORKER_MODEL_ALIAS_REFUSED' });
       await expect(client.createRun(run('svc-unpaired', 'coding', undefined, 2))).rejects.toMatchObject({ code: 'WORK_INPUT_REQUIRED' });
       expect(f.runs()).toBe(0);
@@ -534,6 +551,34 @@ describe.skipIf(process.platform === 'win32')('recovery bounds through the real 
 
 // The synthetic login has no executable observation. Only fresh admissions report the recorded version.
 const recordedCli = { code: 'WORKER_CLI_VERSION_RECORDED', taskId: 't', cliVersion: '2.1.293' };
+async function checkPendingTitle(f: Awaited<ReturnType<typeof seeded>>) {
+  const title = ['sk', 'SK'].join('-') + ' ve secret=true';
+  const policy = join(f.project, 'd', 'policy.json'), document = JSON.parse(await readFile(policy, 'utf8'));
+  const { id, issuer, subject } = readLocalOsIdentity(), principals = [{ issuer, subject }];
+  await writeFile(policy, JSON.stringify({ ...document, grants: [...document.grants,
+    { id: 'set', effect: 'allow', actions: ['set'], scopes: ['s'], principals, resource: { kind: 'secret', ids: 'all' } },
+    { id: 'approval', effect: 'allow', actions: ['inspect'], scopes: ['s'], principals, resource: { kind: 'approval', ids: 'all' } }] }));
+  const plan = graph('coding', workInput(undefined, { title })), submit = () => proposeRun(f.project, { schemaVersion: 1, commandId: 'propose', proposalId: 'proposal', scopeId: 's', runId: 'r',
+    proposer: { id, issuer, subject }, source: { kind: 'human' }, budgetCeiling: { currency: 'USD', limitMinorUnits: 0 }, requiredPermissions: [], graph: { ...plan, tasks: [{ ...plan.tasks[0], workClass: 'small' }] } } as never, f.options);
+  const result = await submit();
+  expect(result.proposal.status, result.proposal.reason ?? '').toBe('pending');
+  const card = approvalRecordSchema.parse(await configuredApproval(f.project, 'inspect', { schemaVersion: 1, scopeId: 's',
+    approvalId: result.proposal.approval!.approvalId }, f.options));
+  const sealed = '[REDACTED] ve secret=[REDACTED]';
+  expect(card.request.summary).toContain(sealed);
+  const read = () => pendingWorkTitle(card, sealed, { inspectRunProposal }, f.project, f.options);
+  expect(await read()).toBe(title);
+  await createRun(f.project, run('saved', 'coding', workInput(undefined, { title })), f.options);
+  await setProjectSecret(f.project, 's', 'ERP_KEY', title, f.options, { attest: async () => true });
+  await writeFile(join(f.project, '.deck'), 'invalid');
+  const saved = (await inspectRun(f.project, { schemaVersion: 1, scopeId: 's', runId: 'saved' }, f.options)).run!;
+  expect(saved.tasks[0]!.taskBrief).toMatchObject({ title: '[REDACTED]', task: '[REDACTED]', acceptance: '[REDACTED]',
+    criteria: [{ description: '[REDACTED]' }] });
+  await writeFile(join(f.project, '.deck'), 'DECK_FORMAT=1\nERP_KEY=project\n');
+  expect(await read()).toBeNull();
+  expect(await submit()).toMatchObject({ run: null, proposal: { status: 'rejected', reason: 'WORK_TEXT_SECRET_REFUSED' } });
+}
+
 /** DECKENT-MD-WORKERS (owner Q3 2026-10-23): the project's worker instruction snapshot enters the compiled prompt at admission. */
 describe.skipIf(process.platform === 'win32')('worker instruction snapshot through the real admission composition', () => {
   const execution = (workerInstructions?: object) => ({ execution: { docker: { executable: '/usr/bin/docker', imageId: docker.imageId },
@@ -552,6 +597,10 @@ describe.skipIf(process.platform === 'win32')('worker instruction snapshot throu
     const path = join(f.project, '.deckent/config.json'), config = JSON.parse(await readFile(path, 'utf8'));
     await writeFile(path, JSON.stringify({ ...config, execution: { ...config.execution, workerInstructions } })); clearConfigCache();
   };
+
+  it.skipIf(process.platform !== 'linux')('reads a pending human title only until it becomes a project secret', async () => {
+    await checkPendingTitle(await seeded(registry, undefined, execution(), await home()));
+  });
 
   it('includes only a trusted, digest-bound snapshot; replays stay exact; a changed file is left out with a visible reason', async () => {
     const f = await seeded(registry, undefined, execution(), await home());

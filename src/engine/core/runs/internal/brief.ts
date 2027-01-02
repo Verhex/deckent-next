@@ -1,10 +1,9 @@
 import { workerCliFact } from '#engine/core/model-activation/index.js';
 import { workerCliSchema, WORK_CLASS_LIMITS, workerAssignmentSkipSchema, NATIVE_CLI_WORKER_ADAPTER_ID, identitySchema, persistedInteger, readWorkerModelPin, workerModelPinSchema, workerFinalReportResultSchema, TASK_NOT_ACCEPTED_REASONS, type RunSnapshot, type WorkerFinalReportResult } from '#domain/index.js';
-import { redactSensitive, terminalSafeText } from '#platform/index.js';
+import { displayWorkText, redactSensitive, terminalSafeText } from '#platform/index.js';
 import { z } from 'zod';
-
 const text = z.string();
-const safe = (value: string) => redactSensitive(terminalSafeText(value));
+const safe = (value: string) => redactSensitive(terminalSafeText(value)), work = (value: string) => displayWorkText(terminalSafeText(value));
 export const unchangedCommandId = (value: string) => identitySchema.safeParse(value).success && safe(value) === value;
 const profileSchema = z.strictObject({ id: text, version: persistedInteger().positive() }).readonly();
 const contextRefSchema = z.strictObject({ id: text, version: persistedInteger().positive(), sha256: text.regex(/^[a-f0-9]{64}$/) }).readonly();
@@ -33,8 +32,8 @@ const briefDeliverySchema = z.union([deliveryReceipts[0].extend(history), delive
 const briefFailedTestsSchema = z.strictObject({ count: persistedInteger().nonnegative(), names: z.array(text).readonly(), truncated: z.boolean() }).readonly();
 export const resultBriefSchema = z.strictObject({ schemaVersion: z.literal(1), attemptId: text.nullable(), claimLabel: z.literal('CLAIM'),
   report: workerFinalReportResultSchema.nullable(), evaluation: briefEvaluationSchema,
-  /** This receipt belongs to the Run; it does not prove this individual worker patch landed. */
-  runDelivery: briefDeliverySchema.nullable(), openIssues: z.array(text).readonly().nullable(),
+  preflight: z.enum(['version', 'failed']).optional(), secretRefusal: z.strictObject({ code: z.literal('WORKER_TREE_SECRET_REFUSED'), paths: text }).readonly().optional(),
+  /** Run receipt, not proof this worker's patch landed. */ runDelivery: briefDeliverySchema.nullable(), openIssues: z.array(text).readonly().nullable(),
   verificationFor: identitySchema.optional(), failedTests: briefFailedTestsSchema.optional(), deliveryOutlook: z.enum(['none', 'patch-not-prepared', 'awaiting-delivery']).optional(),
   /** BeUser M-33 (additive; the outlook keeps its wire values): a person set this awaiting patch aside, or the set-aside records could not be read (typed code). */
   setAside: z.literal(true).optional(), /** The job has a delivery permit, so this accepted part is delivered while its Run has not ended, or ended without every part. */ beforeEnd: z.literal(true).optional(), dismissalUnread: z.string().regex(/^[A-Z][A-Z0-9_]{0,63}$/u).optional(),
@@ -50,9 +49,9 @@ export function projectTaskBrief(run: RunSnapshot, taskId: string): TaskBrief {
   }) : [];
   const pin = profile ? readWorkerModelPin(profile.parameters)?.pin : null;
   const model = pin ?? input?.model ?? null;
-  return taskBriefSchema.parse({ schemaVersion: 1, task: input ? safe(input.task) : null, ...(input?.title ? { title: safe(input.title) } : {}), scopePaths: input?.scope.paths.map(safe) ?? null,
-    acceptance: input ? safe(input.acceptance) : null, criteria: run.graph.criterionDefinitions.filter(item => definition.acceptanceCriteria.includes(item.id))
-      .map(item => ({ id: safe(item.id), description: safe(item.description), evaluator: { id: safe(item.evaluator.id), version: item.evaluator.version } })),
+  return taskBriefSchema.parse({ schemaVersion: 1, task: input ? work(input.task) : null, ...(input?.title ? { title: work(input.title) } : {}), scopePaths: input?.scope.paths.map(safe) ?? null,
+    acceptance: input ? work(input.acceptance) : null, criteria: run.graph.criterionDefinitions.filter(item => definition.acceptanceCriteria.includes(item.id))
+      .map(item => ({ id: safe(item.id), description: work(item.description), evaluator: { id: safe(item.evaluator.id), version: item.evaluator.version } })),
     ...(execution && profile?.adapter.id === NATIVE_CLI_WORKER_ADAPTER_ID && { workerCli: workerCliFact(execution) }),
     ...(rows?.length && { cliSkips: { subscription: profile?.adapter.id === NATIVE_CLI_WORKER_ADAPTER_ID, rows } }),
     profile: profile ? { id: safe(profile.id), version: profile.version } : null,
@@ -60,8 +59,7 @@ export function projectTaskBrief(run: RunSnapshot, taskId: string): TaskBrief {
     effort: input?.effort ?? null, contextRefs: refs });
 }
 export function projectResultBrief(attemptId: string | null, evaluation: ResultBrief['evaluation'], report: WorkerFinalReportResult | null = null,
-  runDelivery: ResultBrief['runDelivery'] = null, extra: Pick<ResultBrief, 'verificationFor' | 'failedTests' | 'deliveryOutlook' | 'beforeEnd' | 'setAside' | 'dismissalUnread'> = {}): ResultBrief {
-  // Scrub every claim leaf, including optional handoff/shared notes. Mask a command ID entirely if it cannot be reused exactly.
+  runDelivery: ResultBrief['runDelivery'] = null, extra: Pick<ResultBrief, 'preflight' | 'secretRefusal' | 'verificationFor' | 'failedTests' | 'deliveryOutlook' | 'beforeEnd' | 'setAside' | 'dismissalUnread'> = {}): ResultBrief {
   const scrubField = (key: string, leaf: unknown): unknown => key === 'commandId' && typeof leaf === 'string' && !unchangedCommandId(leaf) ? '[REDACTED]' : scrub(leaf);
   const scrub = (value: unknown): unknown => typeof value === 'string' ? safe(value) : Array.isArray(value) ? value.map(scrub)
     : value && typeof value === 'object' ? Object.fromEntries(Object.entries(value).map(([key, leaf]) => [key, scrubField(key, leaf)])) : value;

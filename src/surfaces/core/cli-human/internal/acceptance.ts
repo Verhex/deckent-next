@@ -14,6 +14,7 @@ export function acceptanceEvidenceQualifier(evaluators: readonly Readonly<{ id: 
   return distinct.map(evaluator => { const { kind, check } = evidenceParts(evaluator, locale); return `${kind} · ${check}`; }).join('; ');
 }
 function evidenceParts(evaluator: Readonly<{ id: string; version: number }>, locale: Locale) {
+  if (evaluator.id === 'independent-review' && evaluator.version === 1) return { kind: t('agent.review.title', {}, locale), check: t('agent.review.evidence', {}, locale) };
   const entry = evaluatorEvidence(evaluator);
   const kind = entry.kind === 'exit-code' ? t('cli.human.acceptance.exitCode', {}, locale)
     : entry.kind === 'harness-readback' ? t('beuser.acceptance.harnessReadback', {}, locale)

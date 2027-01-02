@@ -1,3 +1,5 @@
+import { ordinaryWork } from '../support/ordinary-work.js';
+import { createHash } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { chmod, mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
@@ -40,8 +42,9 @@ describe('one deny list and one pattern table', () => {
   it('declares a gate decision on every redaction row; the shipped selection is the measured, reviewable one', () => {
     expect(REDACTION_PATTERNS.every(row => typeof row.gate === 'boolean')).toBe(true);
     // key-value is off: it matches ordinary code (`token = identifier`) — 44 non-test source files of this repository (S6 report).
-    expect(Object.fromEntries(REDACTION_PATTERNS.map(row => [row.id, row.gate]))).toEqual({ 'provider-token': true, 'bearer-token': true, 'url-userinfo': true, 'key-value': false, jwt: true });
-    expect(WORKER_TREE_PATTERN_RULES.map(row => row.id)).toEqual(['provider-token', 'bearer-token', 'url-userinfo', 'jwt', 'private-key-block', 'gitlab-token',
+    expect(Object.fromEntries(REDACTION_PATTERNS.map(row => [row.id, row.gate]))).toEqual({ 'provider-token': true, 'provider-access-token': true, 'gitlab-access-token': false,
+      'bearer-token': true, 'url-userinfo': true, 'key-value': false, jwt: true });
+    expect(WORKER_TREE_PATTERN_RULES.map(row => row.id)).toEqual(['provider-token', 'provider-access-token', 'bearer-token', 'url-userinfo', 'jwt', 'private-key-block', 'gitlab-token',
       'aws-temporary-key', 'aws-secret-key', 'stripe-key', 'slack-token', 'pypi-token', 'azure-account-key']);
   });
 });
@@ -223,10 +226,53 @@ describe('deny anchoring matches the terminal floor in every position a path can
     await symlink('../.env', join(root, 'docs/settings')); await symlink('/home/someone/.aws/credentials', join(root, 'creds'));
     expect(await refusedPaths(root)).toEqual(['creds deny-path:**/.aws/**', 'docs/settings deny-path:.env']);
   });
+  it('lifts a symlink target pattern under the link path, never a configured value or an argument', async () => {
+    const workspace = await tree({});
+    await symlink('/run/' + PROVIDER_TOKEN, join(workspace, 'link'));
+    const views = workerTreeViews(workspace, undefined, { inputs: [], handoffInputs: [] }, [PROVIDER_TOKEN]);
+    const allow = { ...options, allowPatternPaths: ['**'] };
+    await expect(scanWorkerTree(views, allow)).resolves.toEqual({ status: 'refused', count: 1,
+      findings: [{ path: 'argv', rule: 'pattern:provider-token' }],
+      excluded: [{ path: 'link', rule: 'pattern:provider-token', by: 'allowPatternPaths:**' }] });
+    await expect(scanWorkerTree(workspace, allow, snapshotKnownSecrets([{ name: null, value: PROVIDER_TOKEN }]))).resolves
+      .toMatchObject({ status: 'refused', findings: [{ path: 'link', rule: 'known-secret' }] });
+  });
+  it('allows a Slovak locale in a checkout and a handoff, but refuses complete keys in both', async () => {
+    const locale = ['sk', 'SK'].join('-'), normal = JSON.stringify({ language: locale, summary: 'token === null ve secret=true' });
+    const root = await tree({ 'diller.json': normal }), files = await tree({ note: normal });
+    const handoff = (name: string, text: string) => ({ target: '/deckent/inputs/_handoff/' + name + '.json', path: join(files, name),
+      receipt: { digest: createHash('sha256').update(text).digest('hex') } });
+    const inputs = [handoff('note', normal)];
+    const scan = () => scanWorkerTree(workerTreeViews(root, undefined, { inputs: [], handoffInputs: inputs }), options);
+    expect.soft(await scan()).toEqual({ status: 'clean' });
+    const samples = ['sk-' + 'Ab9'.repeat(16), PROVIDER_TOKEN, ...[...'pousr'].map(c => 'gh' + c + '_' + 'Z3'.repeat(18)),
+      'ghs_' + '9_eyJabc.def.ghi', 'github_pat_' + '9Z'.repeat(41), 'npm_' + 'B8'.repeat(18), 'glpat-' + 'a7'.repeat(10),
+      'hf_' + 'H7'.repeat(17), 'AKIA' + '9A'.repeat(8), 'AIza' + 'Q'.repeat(35), 'xoxb-' + 'B8'.repeat(14),
+      ['-----BEGIN', 'PRIVATE KEY-----'].join(' ') + '\n' + 'aB9/'.repeat(16), 'postgres://user:' + 'P4ss-W0rd!' + '@localhost/db'];
+    const expected = [];
+    for (const [index, value] of samples.entries()) {
+      const name = 'case' + index, text = JSON.stringify({ summary: locale + ' ' + value });
+      await writeFile(join(root, name), text); await writeFile(join(files, name), text);
+      const note = handoff(name, text); inputs.push(note); expected.push(name, note.target.slice(1));
+    }
+    const result = await scan();
+    expect(result.status === 'refused' && result.findings.map(row => row.path).sort()).toEqual(expected.sort());
+  });
+  it('delivers ordinary work as a prompt while the same content in a file stays gated', async () => {
+    const workspace = await tree({ 'sample.txt': ordinaryWork });
+    const views = workerTreeViews(workspace, undefined, { inputs: [], handoffInputs: [] }, [], { task: ordinaryWork, core: 'Instructions' });
+    await expect(scanWorkerTree(views, options)).resolves.toEqual({ status: 'refused', count: 1,
+      findings: [{ path: 'sample.txt', rule: 'pattern:provider-token' }] });
+  });
   it('the worker argv and an oversized prompt context are views too; a size bound never passes a partial view', async () => {
     const workspace = await tree({ 'ok.ts': 'ok' });
     expect(await refusedPaths(workerTreeViews(workspace, undefined, { inputs: [], handoffInputs: [] }, ['node', 'task.js', `--key=${PROVIDER_TOKEN}`])))
       .toEqual(['argv pattern:provider-token']);
+    const delivery = workerTreeViews(workspace, undefined, { inputs: [], handoffInputs: [] }, ['placeholder'],
+      { task: PROVIDER_TOKEN, core: 'glpat-' + 'P'.repeat(20) });
+    await expect(scanWorkerTree(delivery, { ...options, allowPatternPaths: ['**'] })).resolves.toMatchObject({
+      status: 'refused', findings: [{ path: 'prompt:task', rule: 'pattern:provider-token' }, { path: 'prompt:core', rule: 'pattern:gitlab-token' }],
+    });
     await expect(scanWorkerTree(workerTreeViews(workspace, undefined, { inputs: [], handoffInputs: [], dependencyContext: { text: 'x'.repeat(2048) } }), { ...options, maxFileBytes: 1024 }))
       .resolves.toEqual({ status: 'incomplete', limit: 'file-bytes', observed: 2048, bound: 1024 });
   });
@@ -308,6 +354,7 @@ describe('credential families, regex semantics and name matching (security revie
     expect(await hits({
       'a/openai.ts': join2('const k = "sk', '-proj-', tail, '";'), 'a/anthropic.ts': join2('sk', '-ant-api03-', tail), 'a/github.ts': join2('gh', 'o_', tail),
       'a/ghs.ts': join2('gh', 's_', tail), 'a/pat.ts': join2('github', '_pat_', tail), 'a/gitlab.ts': join2('gl', 'pat-', tail),
+      'a/personal.ts': join2('gl', 'pat-', 'Fake7'.repeat(4)), 'a/hub.ts': join2('hf', '_', 'Fake7'.repeat(6), 'Test'),
       'a/aws.ts': join2('AK', 'IA', 'ABCDEFGHIJKLMNOP'), 'a/sts.ts': join2('AS', 'IA', 'ABCDEFGHIJKLMNOP'),
       'a/aws-pair.ts': join2('const aws_secret', '_access_key = "', 'abcdEFGH1234/+abcdEFGH1234abcdEFGH12345', 'x"'),
       'a/stripe.ts': join2('sk', '_live_', tail), 'a/stripe-rk.ts': join2('rk', '_test_', tail), 'a/slack.ts': join2('xo', 'xe-', tail), 'a/slack-app.ts': join2('xa', 'pp-', tail),
@@ -321,11 +368,30 @@ describe('credential families, regex semantics and name matching (security revie
       'a/amqp.ts': 'pattern:url-userinfo', 'a/anthropic.ts': 'pattern:provider-token', 'a/aws-pair.ts': 'pattern:aws-secret-key', 'a/aws.ts': 'pattern:provider-token',
       'a/azure.ts': 'pattern:azure-account-key', 'a/gcp.ts': 'pattern:private-key-block', 'a/ghs.ts': 'pattern:provider-token', 'a/github.ts': 'pattern:provider-token',
       'a/gitlab.ts': 'pattern:gitlab-token', 'a/jwt.ts': 'pattern:jwt', 'a/mongo.ts': 'pattern:url-userinfo', 'a/mysql.ts': 'pattern:url-userinfo', 'a/npm.ts': 'pattern:provider-token',
+      'a/personal.ts': 'pattern:gitlab-token', 'a/hub.ts': 'pattern:provider-access-token',
       'a/openai.ts': 'pattern:provider-token', 'a/openssh.md': 'pattern:private-key-block', 'a/pat.ts': 'pattern:provider-token', 'a/pg.ts': 'pattern:url-userinfo',
       'a/pypi.ts': 'pattern:pypi-token', 'a/redis.ts': 'pattern:url-userinfo', 'a/rsa.ts': 'pattern:private-key-block', 'a/slack-app.ts': 'pattern:slack-token',
       'a/slack.ts': 'pattern:slack-token', 'a/sts.ts': 'pattern:aws-temporary-key', 'a/stripe-rk.ts': 'pattern:stripe-key', 'a/stripe.ts': 'pattern:stripe-key',
       // PKCS12 is binary ASN.1 without a reliable content signature: it is refused by name (deny list), documented as name-only.
       'b/cert.p12': 'deny-path:**/*.p12' });
+  });
+  it('detects a credential after an escaped line break in a JSON file', async () => {
+    expect(await hits({ 'note.json': JSON.stringify({ text: 'line\ngh' + 'p_fixture' }) })).toEqual({ 'note.json': 'pattern:provider-token' });
+  });
+  it('admits ordinary SQL and runner names but refuses GitLab credentials in logs and prefixed fields', async () => {
+    const value = 'glpat-' + 'Fake7'.repeat(4);
+    expect(await hits({ 'report.sql': 'SELECT t1_invoice_payment_date FROM staging;', 'packages.txt': 'glrt-runner-config-prod-x',
+      'audit.jsonl': '{}\n' + JSON.stringify({ msg: 'x\n' + value }), 'note.txt': 'x_' + value,
+      'runner.txt': 't3_' + 'Fake7'.repeat(4) })).toEqual({
+      'audit.jsonl': 'pattern:gitlab-token', 'note.txt': 'pattern:gitlab-token', 'runner.txt': 'pattern:provider-access-token' });
+  });
+  it('scans past an 8 MiB notebook image and still checks escaped fields', async () => {
+    const image = 'iVBORw0K'.repeat(1 << 20);
+    const notebook = JSON.stringify({ data: { 'image/png': image }, source: ['print(1)\n'] });
+    const bounds = { maxFileBytes: 1 << 24 };
+    expect(await hits({ 'plot.ipynb': notebook }, bounds)).toEqual({ status: 'clean' });
+    expect(await hits({ 'plot.ipynb': notebook.replace('print(1)', 'x\\ngh' + 'p_fixture') }, bounds))
+      .toEqual({ 'plot.ipynb': 'pattern:provider-token' });
   });
   it('regex semantics: one JS flavour, fixed flags, case-insensitive keys; a pattern run past the deadline ends the scan as incomplete, never as a pass', async () => {
     for (const row of WORKER_TREE_PATTERN_RULES) expect(row.flags, row.id).toMatch(/^i?$/u);

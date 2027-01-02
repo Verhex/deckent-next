@@ -1,10 +1,10 @@
-import { CORE_WORK_CLASSES, NATIVE_CODING_TEMPLATE_ADAPTER_ID, mergeWorkClassRegistries, resolveTaskWorkClass, workClassRegistrySchema, NATIVE_NODE_DEPENDENCY_LAYOUT, persistedInteger, executionRegistrySchema, evaluatorDefinitionSchema, identitySchema, nativeCliIdSchema, type ExecutionRegistry, type JsonValue, type ExecutionProfileDefinition, type VerifiedPrincipal } from '#domain/index.js';
+import { CORE_WORK_CLASSES, REVIEW_WORK_CLASSES, NATIVE_CODING_TEMPLATE_ADAPTER_ID, mergeWorkClassRegistries, resolveTaskWorkClass, workClassRegistrySchema, NATIVE_NODE_DEPENDENCY_LAYOUT, persistedInteger, executionRegistrySchema, evaluatorDefinitionSchema, identitySchema, nativeCliIdSchema, type ExecutionRegistry, type JsonValue, type ExecutionProfileDefinition, type VerifiedPrincipal } from '#domain/index.js';
 import { isCodedError, ConfigValidationError, ErrorRegistry, sha256, type DeckentConfig } from '#platform/index.js';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
-import { affectedToolchainProfiles, registryLayerHold } from '#engine/core/toolchain-currency/index.js';
+import { affectedToolchainProfiles, imageToolchainProfiles, registryLayerHold } from '#engine/core/toolchain-currency/index.js';
 import { assertConfigPersonWitness, workClassReview, type WorkClassReview, type ConfigSnapshot, type ConfigWriteResult, type ConfigApplication } from '#engine/core/config/index.js';
-import type { NativeCliWorkerBinding } from '#capabilities/index.js';
+import { nativeCliWorkerBindingSchema, type NativeCliWorkerBinding } from '#capabilities/index.js';
 import defaults from './initial-registry.json' with { type: 'json' };
 const initialRegistryDefaults = z.strictObject({ schemaVersion: z.literal(1), ordering: z.literal('input-order'),
   evaluators: z.array(evaluatorDefinitionSchema).min(1) }).parse({ schemaVersion: defaults.schemaVersion, ordering: defaults.ordering, evaluators: defaults.evaluators });
@@ -94,6 +94,7 @@ function classOnly(snapshot: ConfigSnapshot, request: CodingTemplateRequest) {
 /** The registry with the kind registered for the class a person chose: one binding row of an additive registry; every other row stays. A version 1
  * list is a complete historical policy and is never rewritten. */
 function withWorkClass(registry: ExecutionRegistry, kind: string, chosen: string | undefined): Readonly<{ registry: ExecutionRegistry; workClass: KindClass }> {
+  if (kind === defaults.review.kind && (chosen === 'review' || chosen === 'off')) return withReviewer(registry, chosen === 'review');
   const own = registry.workClasses, { policy, workClass } = resolveTaskWorkClass(kind, undefined, own), previousClassId = workClass?.id ?? null, classId = chosen ?? previousClassId;
   if (chosen !== undefined && !policy.classes.some(row => row.id === chosen)) throw ErrorRegistry.createError('WORK_CLASS_NOT_REGISTERED', { params: { allowed: policy.classes.map(row => row.id).join(', ') } });
   if (classId === null || classId === previousClassId) return { registry, workClass: { classId, previousClassId } };
@@ -105,8 +106,38 @@ function withWorkClass(registry: ExecutionRegistry, kind: string, chosen: string
   mergeWorkClassRegistries(CORE_WORK_CLASSES, [workClasses]);
   return { registry: revised({ ...registry, workClasses }), workClass: { classId, previousClassId } };
 }
+/** Explicit installation through the same witnessed template preview, digest and guarded registry write. */
+function withReviewer(registry: ExecutionRegistry, enabled: boolean) {
+  const { kind, evaluator, workspaceDelivery } = defaults.review, own = registry.workClasses;
+  if (own?.schemaVersion === 1) refuse('CODING_TEMPLATE_WORK_CLASS_LEGACY');
+  const previousClassId = resolveTaskWorkClass(kind, undefined, own).workClass?.id ?? null;
+  const workClass = { classId: 'review', previousClassId };
+  const current = registry.kinds.find(row => row.kind === kind)!;
+  const installed = registry.evaluators.find(row => row.id === evaluator.id && row.version === evaluator.version);
+  if (installed && JSON.stringify(installed) !== JSON.stringify(evaluator)) refuse('CODING_TEMPLATE_KIND_CONFLICT');
+  const registered = own?.classes.find(row => row.id === 'review');
+  if (registered && JSON.stringify(registered) !== JSON.stringify(REVIEW_WORK_CLASSES.classes[0])) refuse('CODING_TEMPLATE_KIND_CONFLICT');
+  if (!enabled) {
+    const workClass = { classId: null, previousClassId };
+    if (!registered || !own || !installed || current.workspaceDelivery !== workspaceDelivery) refuse('CODING_TEMPLATE_KIND_CONFLICT');
+    if (!previousClassId) return { registry, workClass };
+    if (previousClassId !== 'review') refuse('CODING_TEMPLATE_KIND_CONFLICT');
+    // Only remove the planning opt-in. Existing plans still need the evaluator, profile and delivery prohibition.
+    const bindings = own.bindings.filter(row => row.kind !== kind);
+    const workClasses = workClassRegistrySchema.parse({ ...own, bindings, revision: 'review-' + sha256(JSON.stringify([own, bindings])).slice(0, 32) });
+    return { registry: revised({ ...registry, workClasses }), workClass };
+  }
+  if (previousClassId === 'review' && installed && current.workspaceDelivery === workspaceDelivery) return { registry, workClass };
+  if (previousClassId || current.verificationInput) refuse('CODING_TEMPLATE_KIND_CONFLICT');
+  const merged = { ...REVIEW_WORK_CLASSES, ...own, schemaVersion: 5,
+    classes: registered ? own!.classes : [...own?.classes ?? [], ...REVIEW_WORK_CLASSES.classes], bindings: [...own?.bindings ?? [], ...REVIEW_WORK_CLASSES.bindings] };
+  const workClasses = workClassRegistrySchema.parse({ ...merged, revision: 'review-' + sha256(JSON.stringify(merged)).slice(0, 32) });
+  mergeWorkClassRegistries(CORE_WORK_CLASSES, [workClasses]);
+  return { workClass, registry: revised({ ...registry, workClasses, evaluators: installed ? registry.evaluators : [...registry.evaluators, evaluatorDefinitionSchema.parse(evaluator)],
+    kinds: registry.kinds.map(row => row.kind === kind ? { ...row, workspaceDelivery: 'none' as const } : row) }) };
+}
 function proposal(snapshot: ConfigSnapshot, request: CodingTemplateRequest, template: NativeTemplatePorts['template'], discovered?: ExecutionProfileDefinition, worker?: NativeCliWorkerBinding,
-  rebind?: NativeTemplatePorts['rebind']) {
+  rebind?: NativeTemplatePorts['rebind'], measured?: string) {
   const registry = projectRegistry(snapshot);
   const resourceLimits = limits(snapshot, worker, request.image, 'CODING_TEMPLATE_IMAGE_REQUIRED'), imageId = resourceLimits?.imageId;
   const bound = registry.kinds.find(entry => entry.kind === request.kind);
@@ -114,17 +145,22 @@ function proposal(snapshot: ConfigSnapshot, request: CodingTemplateRequest, temp
   if (repair) return repair;
   const discoveryMode = request.discovery ?? (worker ? 'disabled' : undefined);
   if (worker && discoveryMode !== 'disabled') refuse('CODING_TEMPLATE_CONNECTION_DISCOVERY_UNSUPPORTED');
-  const pins = affectedToolchainProfiles({ admission: { registry: registry } }).filter(pin => pin.provider === request.provider && pin.imageId === imageId
+  // Only an explicit switch can inherit discovery from a connected kind. Its CLI belongs to the host.
+  const source = { admission: { registry } };
+  const pins = (worker || request.detach ? affectedToolchainProfiles(source) : imageToolchainProfiles(source, () => false)).filter(pin => pin.provider === request.provider
     && (!(request.connection || request.detach) || !bound || pin.profile.id === bound.profile.id && pin.profile.version === bound.profile.version));
   const candidates = discovered ? [discovered] : [];
   for (const pin of discovered ? [] : pins) {
     const source = registry.profiles.find(profile => profile.id === pin.profile.id && profile.version === pin.profile.version)!;
+    // A bound connection can predate Docker. It supplies discovery only, and only for the configured image.
+    if (pin.imageId !== imageId && !(request.detach && bound && imageId === snapshot.effective.execution?.docker?.imageId
+      && source.adapter.id === NATIVE_CODING_TEMPLATE_ADAPTER_ID && nativeCliWorkerBindingSchema.safeParse(source.parameters['worker']).success)) continue;
     const invocation = source.parameters['invocation'] as { discovery?: JsonValue } | undefined;
     const preflight = (source.parameters['nativeSubscription'] as { preflight?: { discovery?: string } } | undefined)?.preflight;
     const discovery = discoveryMode ? { schemaVersion: 1, mode: discoveryMode }
       : invocation?.discovery ?? (preflight?.discovery ? { schemaVersion: 1, mode: preflight.discovery } : null);
     if (!discovery) return { status: 'no-toolchain' as const };
-    try { candidates.push(template(resourceLimits, { provider: request.provider, cliVersion: pin.cliVersion, discovery, permissionMode: 'unattended' }, worker, dependencyLayout(snapshot, request, worker))); }
+    try { candidates.push(template(resourceLimits, { provider: request.provider, cliVersion: measured ?? pin.cliVersion, discovery, permissionMode: 'unattended' }, worker, dependencyLayout(snapshot, request, worker))); }
     catch (error) { discoveryRefusal(error, request.provider, 'EXECUTION_PROFILE_INVALID'); }
   }
   if (new Set(candidates.map(candidate => JSON.stringify(candidate))).size !== 1) return { status: 'no-toolchain' as const };
@@ -177,8 +213,7 @@ export async function addNativeProfile(input: unknown, ports: NativeTemplatePort
   if (hold) refuse(hold);
   const existing = executionRegistrySchema.safeParse(read.effective.admission?.registry);
   if (!existing.success) refuse('CODING_TEMPLATE_REGISTRY_INVALID');
-  const pins = affectedToolchainProfiles(read.effective).filter(pin => pin.provider === request.provider && pin.imageId === request.image);
-  const cliVersion = pins[0]?.cliVersion ?? await ports.detect(request.provider, { ...settings, imageId: request.image });
+  const cliVersion = await ports.detect(request.provider, { ...settings, imageId: request.image });
   const { executable, ...resources } = settings; void executable;
   const candidate = ((): ExecutionProfileDefinition => { try { return ports.template({ ...resources, imageId: request.image }, { provider: request.provider, cliVersion, permissionMode: 'unattended',
     ...(request.discovery ? { discovery: { schemaVersion: 1, mode: request.discovery } } : {}) }); } catch (error) { discoveryRefusal(error, request.provider, 'EXECUTION_PROFILE_INVALID'); } })();
@@ -206,6 +241,8 @@ export async function configureNativeTemplate(input: unknown, ports: NativeTempl
   const parsed = templateRequestSchema.safeParse(input);
   if (!parsed.success || parsed.data.connection && parsed.data.detach || parsed.data.nodeDependencies && !parsed.data.connection) refuse('CODING_TEMPLATE_INPUT_INVALID');
   const request = parsed.data;
+  if (request.kind === defaults.review.kind && request.workClass === 'off'
+    && (request.connection || request.image || request.discovery || request.detach || request.nodeDependencies)) refuse('CODING_TEMPLATE_INPUT_INVALID');
   if (request.apply) await assertConfigPersonWitness('set', 'admission.registry', ports.witness);
   const read = await ports.snapshot().catch((error: unknown) => {
     if (error instanceof ConfigValidationError) {
@@ -219,15 +256,25 @@ export async function configureNativeTemplate(input: unknown, ports: NativeTempl
   const own = (snapshot: ConfigSnapshot) => {
     try { return ports.template(limits(snapshot, worker, request.image, 'CODING_TEMPLATE_IMAGE_REQUIRED'), { provider: request.provider, cliVersion: cliVersion!,
       discovery: { schemaVersion: 1, mode: request.discovery ?? 'disabled' }, permissionMode: 'unattended' }, worker, dependencyLayout(snapshot, request, worker)); } catch (error) { discoveryRefusal(error, request.provider, 'EXECUTION_PROFILE_INVALID'); } };
-  const profileFor = (snapshot: ConfigSnapshot) => {
+  const profileFor = (snapshot: ConfigSnapshot, measured?: string) => {
     const only = classOnly(snapshot, request);
     if (only) return only;
-    const found = proposal(snapshot, request, ports.template, undefined, worker, ports.rebind),
+    if (request.kind === defaults.review.kind && request.workClass === 'off') refuse('CODING_TEMPLATE_KIND_CONFLICT');
+    const found = proposal(snapshot, request, ports.template, undefined, worker, ports.rebind, measured),
       plan = found.status === 'no-toolchain' && worker ? proposal(snapshot, request, ports.template, own(snapshot), worker) : found;
     if (plan.status === 'no-toolchain') refuse('CODING_TEMPLATE_TOOLCHAIN_REQUIRED');
     return plan;
   };
-  const planFor = (snapshot: ConfigSnapshot) => { const plan = profileFor(snapshot); return { ...plan, ...withWorkClass(plan.registry, request.kind, request.workClass) }; };
+  // Validate the selected binding (including Docker eligibility) before probing. Re-measure even an unchanged
+  // binding: older installations may have copied the local CLI version into that very Docker profile.
+  const settings = read.effective.execution?.docker;
+  let measured: string | undefined;
+  if (request.detach && settings) {
+    profileFor(read);
+    measured = await ports.detect(request.provider, { ...settings, imageId: request.image ?? settings.imageId });
+  }
+  const planFor = (snapshot: ConfigSnapshot) => { const plan = profileFor(snapshot, measured), bound = withWorkClass(plan.registry, request.kind, request.workClass);
+    return { ...plan, ...bound, kind: bound.registry.kinds.find(row => row.kind === request.kind)! }; };
   const plan = planFor(read), classChanged = plan.workClass.classId !== plan.workClass.previousClassId, registryChanged = plan.changed || classChanged;
   const reviewFor = (snapshot: ConfigSnapshot, registry: ExecutionRegistry) => workClassReview('project', snapshot, { document: {}, effective: { ...snapshot.effective, admission: { ...snapshot.effective.admission, registry } as never } });
   const review = classChanged ? reviewFor(read, plan.registry) : null;

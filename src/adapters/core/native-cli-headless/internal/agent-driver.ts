@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { headlessEgressReasons, nativeCallObservation, type ModelInvocationDeltaSink, type ModelInvocationNativeResult, type NativeCallObservation } from '#domain/index.js';
 import { modelInvocationProfileDigest, createModelInvocationResponseEvidence, type ModelInvocationNativePort } from '#engine/index.js';
-import { CODEX_TOOL_ITEM_RESERVATION, proposalHolds, type SameTurnPlanningCall, type SameTurnPlanningPort, type SameTurnPlanningPin, type SameTurnToolSessionPort, type NativeAgentToolResult, nativeQuotaRejection, nativeAgentExecutionSchema, toolSessionSchema, type ClaudeRateLimit, type NativeAgentExecution, type NativeAgentReadinessReason, type ToolSessionPort } from '#capabilities/index.js';
+import { projectBrainDraftStream, CODEX_TOOL_ITEM_RESERVATION, proposalHolds, type SameTurnPlanningCall, type SameTurnPlanningPort, type SameTurnPlanningPin, type SameTurnToolSessionPort, type NativeAgentToolResult, nativeQuotaRejection, nativeAgentExecutionSchema, toolSessionSchema, type ClaudeRateLimit, type NativeAgentExecution, type NativeAgentReadinessReason, type ToolSessionPort } from '#capabilities/index.js';
 import { ErrorRegistry, headlessDiagnostic, finishRecordStream, recordTextField, redactJsonFields, redactForRecord, combineKnownSecrets, type KnownSecretSnapshot } from '#platform/index.js';
 import { createClaudeAgentDriver } from '#adapters/core/native-cli-claude-agent/index.js';
 import { codexAgentTurn, type CodexAgentResultLookup } from './codex-agent.js';
@@ -19,14 +19,14 @@ import { emitDelta, reject, type Prepared, type Refusal } from './turn.js';
 import { nativeQuotaPolicy } from '#adapters/core/native-connection/index.js';
 
 type Bridge = NonNullable<HeadlessSpawn['mcp']> & Readonly<{ turnToken: string; url: string; tokenEnvName: string; project?: (text: string) => string }>;
-const projectResponse = (value: unknown, known: KnownSecretSnapshot, field = ''): unknown => typeof value === 'string'
-  ? ['content', 'text', 'reasoning_content'].includes(field) ? finishRecordStream({ held: value, withheld: false }, known) : redactForRecord(value, known)
-  : Array.isArray(value) ? value.map(item => projectResponse(item, known)) : value && typeof value === 'object'
-    ? Object.fromEntries(Object.entries(value).map(([key, item]) => [redactForRecord(key, known), projectResponse(item, known, key)])) : value;
+const projectResponse = (value: unknown, known: KnownSecretSnapshot, draft?: string, field = ''): unknown => typeof value === 'string'
+  ? field === 'content' && value === draft ? value : ['content', 'text', 'reasoning_content'].includes(field) ? finishRecordStream({ held: value, withheld: false }, known) : redactForRecord(value, known)
+  : Array.isArray(value) ? value.map(item => projectResponse(item, known, draft)) : value && typeof value === 'object'
+    ? Object.fromEntries(Object.entries(value).map(([key, item]) => [redactForRecord(key, known), projectResponse(item, known, draft, key)])) : value;
 function planningWire(planning: SameTurnPlanningPort, pin: SameTurnPlanningPin, known: KnownSecretSnapshot) {
   let sessionId = '', call: SameTurnPlanningCall | undefined, draft: string | undefined;
   return {
-    get active() { return planning.active; }, get delivered() { return call !== undefined; },
+    get checkedDraft() { return draft; }, get active() { return planning.active; }, get delivered() { return call !== undefined; },
     session(id: string) { planning.bindNativeSession(pin, id); sessionId = id; },
     replay(observed: NativeAgentToolResult) {
       planning.privateResult(observed.deckentCallId, observed.outcome.text);
@@ -43,7 +43,7 @@ function planningWire(planning: SameTurnPlanningPort, pin: SameTurnPlanningPin, 
     response() {
       if (draft === undefined) { planning.abandon(pin, 'terminal-missing'); throw ErrorRegistry.createError('BRAIN_SAME_TURN_REFUSED', { params: { reason: 'stale-terminal' } }); }
       planning.nativeClosed(pin, { state: 'normal', closed: true, drained: true });
-      return planning.responseBody(pin, finishRecordStream({ held: draft, withheld: false }, known));
+      return planning.responseBody(pin, projectBrainDraftStream(draft, known));
     },
   };
 }
@@ -215,7 +215,7 @@ export function createNativeAgentDriver(input: Readonly<{ profile: Prepared['pro
             else return rejectResult((finished?.kind === 'failed' ? providerRefusal : null)
               ?? reject('interrupted', { refusal: 'invalid-output', subtype: 'incomplete' }), false);
             if (evidence.cleanupError && evidence.reason === 'exit' && evidence.exitCode === 0) throw evidence.cleanupError;
-            response = projectResponse(response, known) as typeof response;
+            response = projectResponse(response, known, wire?.checkedDraft) as typeof response;
             if (Buffer.byteLength(JSON.stringify(response)) > profile.limits.responseMaxBytes) return rejectResult(reject('response-limit', { refusal: 'response-limit' }));
             saveReadiness = await prepareNativeAgentObservation(profile, preflight, execution, input.now, true);
             responded = true;

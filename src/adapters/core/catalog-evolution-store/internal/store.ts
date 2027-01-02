@@ -1,3 +1,4 @@
+import { inspectWork } from './work.js';
 import type { DatabaseSync } from 'node:sqlite';
 import { CatalogEvolutionError, encodeDeckentJson, type JsonValue } from '#domain/index.js';
 import { catalogEvolutionPassSchema, catalogEvolutionWindowSchema, type CatalogEvolutionPass, type CatalogEvolutionStore, type CatalogEvolutionWindow } from '#engine/index.js';
@@ -15,6 +16,7 @@ const corrupt = () => new CatalogEvolutionError('CATALOG_EVOLUTION_CORRUPT');
  */
 class SqliteCatalogEvolutionStore implements CatalogEvolutionStore {
   constructor(private readonly db: DatabaseSync, private readonly permitResource?: ResourcePermission) {}
+  async inspectWork(...args: Parameters<CatalogEvolutionStore['inspectWork']>) { return inspectWork(this.db, ...args); }
   async readAgentResources(scopeId: string, agentId: string, revision: number, sinceMs: number, throughMs: number, limit: number, budget: number) {
     if (!this.permitResource) return { receipts: [], incomplete: false };
     return readAgentResourceReceipts(this.db, scopeId, agentId, revision, sinceMs, throughMs, limit, budget, this.permitResource);

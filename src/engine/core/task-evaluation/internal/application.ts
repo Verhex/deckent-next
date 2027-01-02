@@ -1,4 +1,5 @@
-import { readRunHold, RunError, clientCommandIdSchema, coreEvidenceTypeSchema } from '#domain/index.js';
+import { evaluateReview } from './review.js';
+import { reviewStep, REVIEW_EVALUATOR, readRunHold, RunError, clientCommandIdSchema, coreEvidenceTypeSchema } from '#domain/index.js';
 import { z } from 'zod';
 import { detectWorkerQuota } from './quota.js';
 import { readWorkspaceChange } from './workspace-change.js';
@@ -30,6 +31,7 @@ export const taskEvaluationCommandSchema = z.strictObject({ schemaVersion: z.lit
 export type TaskEvaluationCommand = z.infer<typeof taskEvaluationCommandSchema>;
 /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ export interface TaskEvaluationAuthorization {
   authorize(identity: AttemptIdentity, principal: VerifiedPrincipal): Promise<void>;
+  readOutput?(identity: AttemptIdentity, principal: VerifiedPrincipal): Promise<void>;
 }
 /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ export interface UnknownEvaluationPolicy {
   decide(evaluation: TaskEvaluation, principal: VerifiedPrincipal): Promise<'wait' | 'fail'>;
@@ -46,7 +48,7 @@ type Store = TaskEvaluationStore & RunBoundDispatchStore & Pick<AttemptStore, 'l
 export function describeTaskEvaluationReceipt(receipt: RunReceipt, evaluations?: readonly TaskEvaluation[], handoffs: readonly HandoffStartRecord[] = []) {
   const evidence = (JSON.parse(receipt.command) as { evaluation?: TaskEvaluation }).evaluation;
   const model = evidence?.model;
-  return Object.freeze({ schemaVersion: 1 as const, commandId: receipt.commandId, run: projectRunView(receipt.snapshot, handoffs, evaluations ?? (evidence ? [evidence] : [])), ...(model ? { model } : {}), ...(evidence?.handoff ? { handoff: evidence.handoff } : {}) });
+  return Object.freeze({ schemaVersion: 1 as const, commandId: receipt.commandId, run: projectRunView(receipt.snapshot, handoffs, evaluations ?? (evidence && receipt.snapshot.bindings.some(row => sameAttemptIdentity(row.identity, evidence.identity)) ? [evidence] : [])), ...(model ? { model } : {}), ...(evidence?.handoff ? { handoff: evidence.handoff } : {}) });
 }
 /** Authenticated evaluation ingress. Wire input carries no verdict, evaluator, artifact, actor or paths.
  * Installed evaluator code consumes pinned definitions and verified terminal/output custody.
@@ -94,7 +96,7 @@ export class TaskEvaluationApplication {
       // decision records the retained output's digest); its accept stays refused without a retained patch, and reject, expiry and close keep the cause.
       const report = dispatch.output && dispatch.terminal.exitCode === 0 && dispatch.terminal.interrupted !== true && run.graph.tasks.find(value => value.id === command.identity.taskId)?.workInput
         ? await this.artifacts.read(command.identity.scopeId, dispatch.output).then(bytes => readWorkerFinalReport(verifyRetainedOutputEnvelope(bytes, command.identity).stdout)).catch(() => null) : null;
-      return this.park(command, principal, (report && workerReportHold(workerReportEvidence(report))) ?? 'evaluation-not-ready');
+      return this.park(command, principal, (report && workerReportHold(workerReportEvidence(report, !!reviewStep(run.graph, command.identity.taskId)))) ?? 'evaluation-not-ready');
     }
     // An observer can precede both output and the supervisor's exit details. Do not seal a park for that transient read.
     throw new TaskEvaluationError('TASK_EVALUATION_NOT_READY');
@@ -131,7 +133,7 @@ export class TaskEvaluationApplication {
         || snapshot.identity.layoutRevision !== identity.layoutRevision || snapshot.revision !== stored.expectedRevision + 1
         || !snapshot.bindings.some(binding => sameAttemptIdentity(binding.identity, identity)
           && binding.observedRevision === stored.evaluation.attemptRevision + (stored.evaluation.quota ? 1 : 0))
-          && !((stored.evaluation.stall || stored.evaluation.workerApprovalExpiryDigest) && (snapshot.previousBindings ?? []).some(binding => sameAttemptIdentity(binding.identity, identity)))) throw new RunStoreError('RUN_STORE_CORRUPT');
+          && !((stored.evaluation.stall || stored.evaluation.workerApprovalExpiryDigest || reviewStep(snapshot.graph, identity.taskId)) && (snapshot.previousBindings ?? []).some(binding => sameAttemptIdentity(binding.identity, identity)))) throw new RunStoreError('RUN_STORE_CORRUPT');
       assertRunExecution(snapshot.graph, snapshot.execution);
       return replay;
     }
@@ -187,8 +189,9 @@ export class TaskEvaluationApplication {
       await this.authorization.authorize(identity, principal);
       return this.store.commitTaskEvaluation({ commandId: command.commandId, actor, expectedRevision: command.expectedRevision, evaluation, dispatch });
     }
+    const reviewing = reviewStep(run.graph, identity.taskId);
     const finalReport = readWorkerFinalReport(retained.stdout);
-    const workerExit = dispatch.terminal.exitCode === 0 && dispatch.terminal.interrupted !== true && finalReport.status === 'reported' ? finalReport.report.exit : undefined;
+    const workerExit = !reviewing && dispatch.terminal.exitCode === 0 && dispatch.terminal.interrupted !== true && finalReport.status === 'reported' ? finalReport.report.exit : undefined;
     if (model?.verdict !== 'substituted' && !workerExit && task.workInput && !dispatch.patch && this.preparePatch && run.revision === command.expectedRevision && !run.cancelRequested
       && !attempt.cancelRequested && dispatch.terminal.interrupted !== true) {
       try { await this.preparePatch(identity); }
@@ -218,7 +221,11 @@ export class TaskEvaluationApplication {
     for (const item of proposed.criteria) {
       const criterion = run.graph.criterionDefinitions.find(value => value.id === item.criterionId)!;
       const selected = run.execution.criteria.find(value => value.criterionId === item.criterionId)!;
-      const result = workerExit ? 'unknown' : await this.evaluator.evaluate(selected.evaluator, criterion, dispatch.terminal,
+      const result = workerExit ? 'unknown' : selected.evaluator.implementation.id === REVIEW_EVALUATOR
+        ? dispatch.terminal.exitCode === 0 && !dispatch.terminal.interrupted && !dispatch.terminal.signal && this.authorization.readOutput
+          ? await evaluateReview(run, identity, retained.stdout, this.store, this.artifacts, this.limits.maxTotalBytes,
+            source => this.authorization.readOutput!(source, principal), this.stallRecovery?.effects) : 'unknown'
+        : await this.evaluator.evaluate(selected.evaluator, criterion, dispatch.terminal,
         { identity, ...(selected.evaluator.implementation.id === 'operation-evidence' && binding ? { binding } : {}),
           ...(selected.evaluator.implementation.id === BEUSER_EVALUATOR.id
             ? { beuserEvidence: await readBeuserDispatchEvidence(dispatch, criterion.parameters, this.artifacts, this.limits) } : {}) });
@@ -227,13 +234,14 @@ export class TaskEvaluationApplication {
       criteria.push(typeof result === 'string' ? { ...item, verdict: result, ...(result === 'pass' ? { evidenceTypes: [RETAINED_OUTPUT_EVIDENCE] } : {}) } : { ...item, ...result });
     }
     const output = verifyRetainedOutputEnvelope(await this.artifacts.read(identity.scopeId, dispatch.output), identity);
-    const handoff = evaluateHandoff(output);
-    const report = readWorkerFinalReport(output.stdout);
-    const notes = report.status === 'reported' ? report.report.sharedNotes : undefined;
+    const handoff = reviewing ? undefined : evaluateHandoff(output);
+    const report = reviewing ? finalReport : readWorkerFinalReport(output.stdout);
+    const notes = !reviewing && report.status === 'reported' ? report.report.sharedNotes : undefined;
     const sharedNotes = notes?.length ? { count: notes.length, digest: createHash('sha256').update(JSON.stringify(notes)).digest('hex') } : undefined;
     const workspaceChange = workerExit ? undefined : await readWorkspaceChange(task.workInput, identity, dispatch, this.store, this.artifacts, this.limits.maxTotalBytes);
     // R5 (owner D5a): a work task's clean exit records its report status; the domain fails a missing/invalid report, typed.
-    const reportEvidence = task.workInput && !workerExit && dispatch.terminal.exitCode === 0 ? { report: workerReportEvidence(report) } : {};
+    // A reviewer's checks describe the candidate. The verdict reader checks them against acceptance, the transcript retains them.
+    const reportEvidence = task.workInput && !workerExit && dispatch.terminal.exitCode === 0 ? { report: workerReportEvidence(report, !!reviewing) } : {};
     // D5a: a missing/invalid report shares the bounded R3 retry (a substituted model fails as before).
     const refusal = reportEvidence.report ? workerReportRefusal(reportEvidence.report) : null;
     const stall = (refusal === 'report-missing' || refusal === 'report-invalid') && model?.verdict !== 'substituted' && this.stallable(run, identity)

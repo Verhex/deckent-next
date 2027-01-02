@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import { RunLifecycleRuntimeLoop, type RunLifecycleRuntimeOperations, type ProgressionCursor } from '#engine/index.js';
+import { RunProgressionFailure, RunLifecycleRuntimeLoop, type RunLifecycleRuntimeOperations, type ProgressionCursor } from '#engine/index.js';
 
 const a = { scopeId: 's', runId: 'a' }, b = { scopeId: 's', runId: 'b' }, c = { scopeId: 's', runId: 'c' };
 const result = { attempted: 1, stopped: false } as Awaited<ReturnType<RunLifecycleRuntimeOperations['advance']>>;
@@ -158,4 +158,23 @@ it('visited path: a page broken mid-way by the bound resumes after the last visi
     expect(discoverAfter).toEqual([null, 'b', 'b']);
     expect(starts).toEqual(['a', 'b', 'c']);
   } finally { controller.abort(); slow.resolve(); await work; }
+});
+
+it.each([['DECK_FILE_INVALID', 'SECRET_STORE_CORRUPT'], ['SECRET_PROJECT_VAULT_CLAIMED', 'SECRET_STORE_BUSY'], ['SECRET_PROJECT_VAULT_OWNER_UNOBSERVABLE', 'SECRET_HELPER_DENIED']])('backs off a vault outage (%s, %s) without parking and continues after repair', async (first, second) => {
+  vi.useFakeTimers();
+  const controller = new AbortController(), park = vi.fn(async () => 'parked' as const), done = vi.fn();
+  let calls = 0;
+  const loop = new RunLifecycleRuntimeLoop({
+    async discover() { return { page: { items: [a], next: null }, due: empty }; },
+    async advance() {
+      if (++calls < 3) throw new RunProgressionFailure({ code: calls === 1 ? first : second }, 2);
+      return result;
+    }, async expire() {}, park,
+  }, { onRun: done }, { pollIntervalMs: 10, failureBackoffMs: 100, maxConsecutiveFailures: 1 });
+  const work = loop.run(controller.signal);
+  try {
+    await vi.advanceTimersByTimeAsync(2009);
+    expect(calls).toBe(2); expect(park).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1); expect(done).toHaveBeenCalledWith(a, result);
+  } finally { controller.abort(); await work; }
 });

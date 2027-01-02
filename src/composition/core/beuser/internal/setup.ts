@@ -11,7 +11,7 @@ import { inspectPackagedBeuserJourney, readInstallationProfileFile, readBeuserCa
 import { configuredInvocationProfiles, inspectRoleModelsInScope, roleModelInvocationReference, BEUSER_LIMITS_REGISTRY, BEUSER_ARRANGE_REGISTRY, beuserPersonaDigest, PoolControlPolicyAuthorization, assertPoolControlAllowed } from '#engine/index.js';
 import { beuserDigest } from '#capabilities/index.js';
 import { assertGlobalConfigEnvironment, bindGlobalFolder, globalFolderIdentity, globalWriterOptions, CONFIG_FIELDS, ErrorRegistry, loadConfig, sha256, type ConfigLoadOptions } from '#platform/index.js';
-import { configPersonWitness, createConfiguredConfigApplication, snapshotConfiguredConfig } from '#composition/core/config/index.js';
+import { configPersonWitness, createConfiguredConfigApplication, projectSettingCommand, snapshotConfiguredConfig } from '#composition/core/config/index.js';
 import { loadConfiguredScopeContext } from '#composition/core/scoped-request/index.js';
 import { installConfiguredExecutionPool } from '#composition/core/installation/index.js';
 import { applyConfiguredPoolCapacity, inspectConfiguredPoolCapacity } from '#composition/core/runs/index.js';
@@ -180,7 +180,7 @@ async function install(root: string, input: { readonly scopeId: string; readonly
       if (!isDeepStrictEqual(current.global, read.global)) throw ErrorRegistry.createError('CONFIG_CONCURRENT_REVISION_HOLD');
     });
     const written = await app.submit('set', { keyPath: 'admission', value: installed, layer: 'project', expect: read.digest,
-      scopeId: input.scopeId, principal: c.principal, commandId: `beuser-setup-${digest}` });
+      scopeId: input.scopeId, principal: c.principal, commandId: await projectSettingCommand(c, input.scopeId, 'admission', `beuser-setup-${digest}`) });
     if (written.status !== 'applied') return { ...result, status: 'approval-pending', approval: written };
     status = 'applied';
   }

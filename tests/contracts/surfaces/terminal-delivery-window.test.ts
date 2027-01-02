@@ -23,13 +23,11 @@ import { deliverySummaryFixture } from '../support/delivery-summary-fixture.js';
 import { prepareAttachmentDirectory } from '#adapters/index.js';
 import { DECISION_ARM_DEFAULT, DECISION_REPEAT_MS } from '#surfaces/core/terminal-window/index.js';
 import { decisionArmLabels } from '#surfaces/core/cli-human/index.js';
-
 // TESLIM-PENCERESI (owner 2026-10-14): "bu teslimleri neden CLI'dan yapıyorum; … bana sorulması gerekiyorsa terminalden bana sorsun". The real Workline on an in-memory TTY with a recording port that calls the window's answer exactly where the production confirmation port does (after preparation, before the reference is written). The real port, Git and a real controlling PTY are in terminal-delivery-pty-process.
 const EN = workSurfaceLabels('en'), WORDS = deliveryWindowLabels('en');
 const focus = { composer: 'INPUT-FOCUS', window: 'WINDOW-FOCUS', decide: 'DECIDE-HINT' }, CTRL_O = '\u000f', CTRL_T = '\u0014', ESC = '\u001b', CTRL_U = '\u0015', DOWN = '\u001b[B';
 const mounted: Array<{ unmount(): void }> = [];
 afterEach(() => { for (const view of mounted.splice(0)) view.unmount(); });
-
 function harness(options: PortOptions & { locale?: 'en' | 'tr'; port?: boolean; scopeRuns?: readonly RunView[]; fullscreen?: boolean; rows?: number; letterMs?: number; decisionArmMs?: number } = {}) {
   let current: RunView = run(RUNNING, 'active');
   const recorded = recordingPort(options), pending = pendingBrainFixture();
@@ -62,7 +60,6 @@ async function admit(h: Harness) {
   await until(() => frame(h).includes(`ORDER-TASK · r · ${EN.jobs!.runStates['running']}`), 'running row');
 }
 const windowTitle = 'Delivery · ORDER-TASK';
-
 describe('delivery window — pure rules', () => {
   it('lists only accepted, work-input tasks of finished Runs whose patch awaits delivery', () => {
     const source = awaiting(), first = source.tasks[0]!;
@@ -92,7 +89,6 @@ describe('delivery window — pure rules', () => {
       .toEqual([expect.objectContaining({ runId: 'a', taskId: 'task', delivered: { ref: 'refs/deckent/deliveries/a', commit: 'c'.repeat(40), commandId: 'delivery-a' } })]);
   });
 });
-
 describe('verification candidates (cli-terminal port, read-only)', () => {
   const identity = { scopeId: 's', runId: 'r', taskId: 'task', attemptId: 'a', layoutRevision: 'l', generation: 1 };
   const preview = { identity } as unknown as DeliveryPreview;
@@ -160,7 +156,6 @@ describe('verification candidates (cli-terminal port, read-only)', () => {
     expect([kinds, repeat, commands.map(command => command['verificationKind'])]).toEqual([['verify'], 'sent', ['verify', 'verify']]);
   });
 });
-
 describe('queue preparation without a work target (cli-terminal port)', () => {
   it('refuses with its own work-target message, in English and Turkish, before anything is queued', async () => {
     const root = mkdtempSync(join(tmpdir(), 'deckent-queue-no-target-')); mkdirSync(join(root, '.deckent'));
@@ -184,7 +179,6 @@ describe('queue preparation without a work target (cli-terminal port)', () => {
     expect(tr).not.toContain('doğrulanmış gerçek terminal'); expect(en).not.toContain('verified controlling terminal');
   });
 });
-
 // Owner 2026-10-18 (A): the verified-terminal /deliver window always asks for the one bounded service re-attempt on its queue enqueue, unless the installation disables re-attempts (`targetQueue.reattempts: 0`): then neither the intent is recorded nor the line shown.
 /** The real cli-terminal port over a tmp installation with one work target; the queue client records each enqueue request. */
 function realQueuePort(targetQueue?: Readonly<{ reattempts: number }>, refusePreview = false, enqueueError?: Error, assertAvailable = async () => {}) {
@@ -274,7 +268,6 @@ describe('delivery intent on the queue enqueue (cli-terminal port)', () => {
     expect(texts({ ...files, source: '', base: '' }, 'tr').join('\n')).not.toMatch(/Uyum kontrolü|\{base\}|\{source\}/u);
   });
 });
-
 describe('delivery window on the real Workline', () => {
   for (const word of ['yarın', 'nasıl']) it('keeps the focused delivery unanswered for ' + word, async () => {
     const h = harness({ letterMs: 1000 }); await admit(h); h.set(awaiting());
@@ -284,10 +277,10 @@ describe('delivery window on the real Workline', () => {
     expect(h.calls).toEqual(['preview:r']);
   });
   it('appears on acceptance without taking the composer; composer y never confirms; Ctrl+O then y checks, prepares and delivers once', async () => {
-    const h = harness(); await admit(h);
-    h.set(awaiting());
-    await until(() => frame(h).includes(windowTitle) && frame(h).includes('note.txt | +1 -1'), 'self-appearing window');
-    expect(frame(h)).toContain('INPUT-FOCUS'); expect(frame(h)).toContain(`ORDER-TASK · ${EN.activeWork!.deliveryWaiting}`);
+    const h = harness(), title = ['sk', 'SK'].join('-') + ' ve secret=true', cardTitle = 'Delivery · ' + title, job = awaiting(); await admit(h);
+    h.set({ ...job, tasks: job.tasks.map(task => ({ ...task, taskBrief: { ...task.taskBrief!, title } })) });
+    await until(() => frame(h).includes(cardTitle) && frame(h).includes('note.txt | +1 -1'), 'self-appearing window');
+    expect(frame(h)).toContain(title + ' · ' + EN.jobs!.runStates['completed']); expect(frame(h)).toContain('INPUT-FOCUS'); expect(frame(h)).toContain(`${title} · ${EN.activeWork!.deliveryWaiting}`);
     expect(frame(h)).toContain(`affected files match base ${BASE.slice(0, 12)}`); expect(frame(h)).toContain('refs/deckent/deliveries/');
     // Keys on screen only while they count (TERMINAL-SABIT-DUZEN): behind the composer the window says how to reach it instead.
     expect(frame(h)).not.toContain(WORDS.hints); expect(h.calls).toEqual(['preview:r']);
@@ -299,18 +292,30 @@ describe('delivery window on the real Workline', () => {
     expect(h.calls).toEqual(['preview:r', 'available', 'prepare', 'publish']);
     // One answer, consumed by the port's card that matched what was shown: no second card was needed.
     expect(h.views).toHaveLength(1); expect(frame(h)).not.toContain(WORDS.confirmBody);
-    expect(transcript(h)).toContain(`Delivered ORDER-TASK: commit ${COMMIT.slice(0, 12)} at ${REF}`); expect(transcript(h)).not.toContain('Preparing or reusing candidate');
+    expect(transcript(h).split('\n').find(line => line.includes('Delivered ') && line.includes('commit'))).toContain(`Delivered ${title}: commit ${COMMIT.slice(0, 12)} at ${REF}`); expect(transcript(h)).not.toContain('Preparing or reusing candidate');
     expect(frame(h)).not.toContain(WORDS.adoptHints); // no adoption targets configured: no branch choice at all
     // B5 F10: the delivered result is the card's own read-only pane: typing stays in the composer while it shows; Ctrl+O, then Enter closes it.
-    await press(h, 'after'); expect(frame(h)).toContain('after'); expect(frame(h)).toContain(windowTitle); expect(frame(h)).toContain('INPUT-FOCUS'); await press(h, CTRL_U);
+    await press(h, 'after'); expect(frame(h)).toContain('after'); expect(frame(h)).toContain(cardTitle); expect(frame(h)).toContain('INPUT-FOCUS'); await press(h, CTRL_U);
     // F-W4: behind the composer the pane names no keys of its own (no "Enter/Esc close"), and a slash command typed now runs: the pane steps aside for it.
-    expect(frame(h)).not.toContain(WORDS.doneHints); expect(frame(h)).not.toContain(`ORDER-TASK · ${EN.activeWork!.deliveryWaiting}`);
-    await press(h, '/tasks\r', 150); await until(() => frame(h).includes(EN.live!.tasksTitle), '/tasks shows at once'); expect(frame(h)).not.toContain(windowTitle);
+    expect(frame(h)).not.toContain(WORDS.doneHints); expect(frame(h)).not.toContain(`${title} · ${EN.activeWork!.deliveryWaiting}`);
+    await press(h, '/tasks\r', 150); await until(() => frame(h).includes(EN.live!.tasksTitle), '/tasks shows at once'); expect(frame(h)).not.toContain(cardTitle);
     expect(frame(h)).toContain('WINDOW-FOCUS'); // the window the person opened takes the keys (owner journey J2: its x reached the composer)
     await press(h, ESC, 100); await press(h, '/deliver\r', 150);
     await until(() => frame(h).includes(WORDS.none), 'nothing more to deliver'); // a task delivered in this session is never offered again
   });
-
+  it('reopens /deliver after a rollback in the same terminal with a new command', async () => {
+    const h = harness({ workingTree: true }); await admit(h); h.set(awaiting());
+    await until(() => frame(h).includes(windowTitle) && frame(h).includes('DECIDE-HINT'), 'first card');
+    await type(h, CTRL_O, () => windowReady(h), 'focus');
+    await type(h, 'y', () => h.views.length === 1, 'written');
+    const source = awaiting(), task = source.tasks[0]!;
+    h.set({ ...source, tasks: [{ ...task, resultBrief: { ...task.resultBrief!, runDelivery: {
+      schemaVersion: 2, application: 'working-tree', state: 'rolled-back', commit: COMMIT, commandId: h.views[0]!.commandId, targetRef: REF } } }] });
+    await type(h, '/deliver\r', () => frame(h).includes(WORDS.none) || windowReady(h), 'new delivery');
+    expect(frame(h)).toContain(windowTitle);
+    await type(h, 'y', () => h.views.length === 2, 'written again');
+    expect(h.views[1]!.commandId).not.toBe(h.views[0]!.commandId);
+  });
   it('n and Esc write nothing, leave the task waiting in the strip, and the strip reopens it in the foreground', async () => {
     // Reopening after an interrupted publication has only the Run receipt, no in-memory consent.
     const source = awaiting(), task = source.tasks[0]!;
@@ -403,7 +408,6 @@ describe('delivery window on the real Workline', () => {
     await type(race, 'r', () => squeeze(frame(race)).includes(squeeze(`Recorded as delivered for this Attempt: command ${race.views[0]!.commandId}, commit ${COMMIT.slice(0, 12)}`)), 'r shows the record');
     expect(unknownShown(race)).toBe(true); expect(race.recordReads).toEqual([race.views[0]!.commandId]); expect(race.calls.filter(call => call === 'publish')).toHaveLength(1);
   });
-
   it('keeps both colon-containing deliveries in the pending strip and opens the selected one', async () => {
     const [first, second] = collidingDeliveries(), task = first!.tasks[0]!;
     const scopeRuns: RunView[] = [{ ...first!, tasks: [{ ...task, resultBrief: { ...task.resultBrief!, runDelivery: { state: 'integrating', commandId: 'unfinished-c', commit: null } } }] }];
@@ -430,7 +434,6 @@ describe('delivery window on the real Workline', () => {
     await until(() => frame(h).includes('Delivery · SECOND-COLLISION') && frame(h).includes(WORDS.hints), 'Enter reopens the chosen second delivery');
     expect(h.calls).toEqual(['preview:r:part', 'preview:r', 'preview:r']);
   });
-
   it('BeUser M-33: x sets the result aside (patch kept, restore named); /deliver lists it as set aside and Enter brings it back to its window', async () => {
     const h = harness({ dismissable: true }); await admit(h); h.set(awaiting());
     await until(() => frame(h).includes(windowTitle) && frame(h).includes('DECIDE-HINT'), 'window ready');
@@ -485,7 +488,6 @@ describe('delivery window on the real Workline', () => {
     await type(keptAside, '/deliver\r', () => frame(keptAside).includes(WORDS.heldHints) && unknownShown(keptAside), 'its held step');
     expect(keptAside.calls.filter(call => call.startsWith('restore:'))).toEqual([]);
   });
-
   it('BeUser M-32: a refused check still lists what the worker changed; Enter shows the read-only diff, Esc goes back; nothing is prepared', async () => {
     const h = harness({ failPreview: { code: 'PATCH_CONFLICT', message: 'Workspace snapshot conflicts.' } });
     // The retained patch can arrive before the configuration read: it must survive the missing-target refusal too.
@@ -519,7 +521,6 @@ describe('delivery window on the real Workline', () => {
     letOld(); await until(() => oldDone, 'the older read returned'); await type(order, DOWN, () => frame(order).includes('› src.js') || frame(order).includes('› old-read.js'), 'the list after both reads');
     expect(frame(order)).not.toContain('old-read.js');
   });
-
   it('a stale base is refused in human words with the next step; nothing is prepared or written', async () => {
     const h = harness({ failFirst: { code: 'PATCH_BASE_ADVANCED', message: 'The delivery base changed.' } }); await admit(h); h.set(awaiting());
     await until(() => frame(h).includes(windowTitle) && frame(h).includes('DECIDE-HINT'), 'window ready');
@@ -557,7 +558,6 @@ describe('delivery window on the real Workline', () => {
     expect(transcript(gone)).not.toContain('Delivery not done'); expect(gone.calls.filter(call => call === 'publish')).toHaveLength(1);
     expect(frame(gone)).not.toContain(`ORDER-TASK · ${EN.activeWork!.deliveryWaiting}`); // the strip says the outcome is not known, not "waiting"
   });
-
   it('refuses a session that is not a verified terminal before any preparation, with the next step', async () => {
     const h = harness({ failFirst: { code: 'DELIVERY_INTERACTIVE_REQUIRED', message: 'Delivery/adoption requires a verified human terminal.' } }); await admit(h); h.set(awaiting());
     await until(() => frame(h).includes(windowTitle) && frame(h).includes('DECIDE-HINT'), 'window ready');
@@ -650,7 +650,6 @@ describe('delivery window on the real Workline', () => {
       if (files8) { expect(squeeze(transcript(r8))).toContain(squeeze('was written into your files')); expect(transcript(r8)).not.toContain('is recorded at'); }
     }
   });
-
   it('adoption is offered only with configured targets and moves the chosen branch only after a second, separate y', async () => {
     const h = harness({ targets: ['refs/heads/main', 'refs/heads/release'] }); await admit(h); h.set(awaiting());
     await until(() => frame(h).includes(windowTitle) && frame(h).includes('DECIDE-HINT'), 'window ready');
@@ -695,7 +694,6 @@ describe('delivery window on the real Workline', () => {
     expect(new Set(moved.adoptions.map(item => item.commandId)).size).toBe(1); expect(moved.calls.filter(call => call.startsWith('adopt:'))).toEqual(['adopt:refs/heads/main']);
     expect(moved.adoptions.map(item => item.attemptId)).toEqual(['a', 'a', 'a']);
   });
-
   it('a required verification refuses adoption here with the exact command-line next step; the branch is never moved', async () => {
     const h = harness({ targets: ['refs/heads/main'], failAdopt: { code: 'ADOPTION_NOT_VERIFIED', message: 'This installation requires a verification Run for adoption.' } });
     await admit(h); h.set(awaiting());
@@ -708,7 +706,6 @@ describe('delivery window on the real Workline', () => {
     expect(h.calls.some(call => call.startsWith('adopt:'))).toBe(false); expect(h.views.map(view => view.operation)).toEqual(['deliver-integration']);
     expectVerificationHints();
   });
-
   it('BeUser M-32: a patch conflict never suggests discarding; without a preview its command still names this task (no raw placeholder)', () => {
     const rows = deliveryLines({ target: { key: 's:r:task', scopeId: 's', runId: 'r', taskId: 'task', title: 'T' } as never, stage: { kind: 'failed', error: 'ERR', code: 'PATCH_CONFLICT' },
       selected: 0, adopted: null, delivered: null, preview: null }, WORDS);
@@ -720,7 +717,7 @@ describe('delivery window on the real Workline', () => {
       selected: 0, adopted: null, delivered: null, preview: null, patch: { workingTree: true } as DeliveryPreview }, deliveryWindowLabels('tr')).map(row => row.spans.map(part => part.text).join('')).join('\n');
     expect(files).toContain('/do ile yeniden gönderin'); expect(files).toContain('Hiçbir şey yazılmadı'); expect(files).toContain('deckent task patch-preview --scope s --run r --task task');
     // L1c (law audit N1): the worker starts from the person's current files, so the text never asks for a commit first.
-    expect(files).not.toMatch(/commit/iu); expect(files).toContain('işçi çalışırken projenizde değişti');
+    expect(files).not.toMatch(/commit/iu); expect(files).toContain('önceki teslim'); expect(WORDS.nextConflictFiles).toMatch(/previous delivery.*\/do/u);
   });
   it('L1c owner "güncel hâle göre yeniden yap": r on a working-tree conflict puts /do with the task\'s recorded request into the composer; nothing starts by itself', async () => {
     const h = harness({ failPreview: { code: 'PATCH_CONFLICT', message: 'Workspace snapshot conflicts.' }, workingTree: true }); await admit(h); h.set(awaiting());

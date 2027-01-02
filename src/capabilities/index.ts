@@ -1,3 +1,4 @@
+export * from '#capabilities/core/work-text/index.js';
 export * from '#capabilities/core/agent-tool-result/index.js';
 export * from '#capabilities/core/artifacts/index.js';
 export * from '#capabilities/core/evaluation-evidence/index.js';

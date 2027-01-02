@@ -8,13 +8,14 @@ import { probeDockerImageAvailability, runNodeDockerCommand, type DockerCommandR
 export async function detectNativeCliVersion(provider: string, input: unknown, runner: DockerCommandRunner = runNodeDockerCommand,
   identity: { readonly uid: number; readonly gid: number } = userInfo()): Promise<string> {
   const settings = DOCKER_EXECUTION_SETTINGS.parse(input), executable = nativeCliCommand(provider).executable;
-  if (identity.uid <= 0 || identity.gid < 0) throw ErrorRegistry.createError('INITIAL_REGISTRY_CLI_UNAVAILABLE');
+  const unavailable = (reason: 'image' | 'version') => ErrorRegistry.createError('INITIAL_REGISTRY_CLI_UNAVAILABLE', { params: { reason, imageId: settings.imageId } });
+  if (identity.uid <= 0 || identity.gid < 0) throw unavailable('version');
   const name = `deckent-registry-${randomUUID()}`;
   const run = (args: readonly string[]) => runner({ executable: settings.executable, args, timeoutMs: settings.controlTimeoutMs, outputBytes: settings.outputBytes });
   let endpoint: string, daemonId: string;
   try { ({ endpoint, daemonId } = await probeDockerImageAvailability({ executable: settings.executable, imageId: settings.imageId,
     timeoutMs: settings.controlTimeoutMs, outputBytes: settings.outputBytes }, runner)); }
-  catch { throw ErrorRegistry.createError('INITIAL_REGISTRY_CLI_UNAVAILABLE'); }
+  catch { throw unavailable('image'); }
   const command = (args: readonly string[]) => run(['--host', endpoint, ...args]);
   let version: string | null = null;
   try {
@@ -32,6 +33,6 @@ export async function detectNativeCliVersion(provider: string, input: unknown, r
   // An ambiguous create/start is never retried. Remove our unique probe name even on timeout; failed cleanup blocks publication.
   try { await command(['rm', '--force', name]); }
   catch { throw ErrorRegistry.createError('INITIAL_REGISTRY_PROBE_CLEANUP', { params: { container: name } }); }
-  if (version === null) throw ErrorRegistry.createError('INITIAL_REGISTRY_CLI_UNAVAILABLE');
+  if (version === null) throw unavailable('version');
   return version;
 }

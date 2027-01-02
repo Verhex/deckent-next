@@ -202,6 +202,7 @@ describe('parser parity for a native-claimed file in the class (polyglot: native
   it('a provider token or a PEM private key in a native-claimed file refuses — in an oversized body, across a window edge, or in a small binary; text fixtures stay exceptions', async () => {
     const token = ['sk', 'ant', 'api03', 'Zx9'.repeat(12)].join('-'), pem = ['-----BEGIN ', 'PRIVATE KEY-----\nMIIEvQIBADANBg\n-----END ', 'PRIVATE KEY-----\n'].join('');
     for (const [name, files, rule] of [['token deep in the body', dependencies(place(Buffer.from(` ${token} `), 9 * edge + 77)), 'pattern:provider-token'],
+      ['access token in a small native file', { ...text, 'pkg/addon.node': Buffer.concat([elf(4096), Buffer.from(' hf_' + 'Fake'.repeat(8) + '99 ')]) }, 'pattern:provider-access-token'],
       ['PEM block deep in the body', dependencies(place(Buffer.from(pem), 3 * edge + 11)), 'pattern:private-key-block'],
       ['token across a window edge', dependencies(place(Buffer.from(` ${token} `), 4 * edge - 20)), 'pattern:provider-token'],
       ['PEM header across a window edge', dependencies(place(Buffer.from(pem), 6 * edge - 13)), 'pattern:private-key-block'],

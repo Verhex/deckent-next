@@ -18,6 +18,24 @@ async function assertPlainAttributes(git: Git, commit: string, path: string) {
       || fields[i + 1] === 'text' && fields[i + 2] !== 'set') throw advanced();
   }
 }
+// Both targets prove which starts arrived before using this projection. A missing row in the cumulative patch can be a reversal.
+export function changesOnStarts(patch: WorkspacePatch, arrived: ReadonlyMap<string, PatchFile | null>, reversals: ReadonlyMap<string, PatchFile | null>) {
+  const changes = patch.changes.map(change => arrived.has(change.path) ? { ...change, before: arrived.get(change.path)! } : change);
+  for (const [path, after] of reversals) if (arrived.has(path)) changes.push({ path, before: arrived.get(path)!, after });
+  if (changes.length > patch.changes.length) changes.sort((a, b) => a.path < b.path ? -1 : 1);
+  return changes;
+}
+export function remainingChanges(patch: WorkspacePatch, changes: readonly Change[], startsProven: boolean, reversals: ReadonlyMap<string, PatchFile | null>, merged = false): EffectivePatch {
+  const alreadyPresent = new Map<string, PatchFile | null>();
+  const remaining = changes.filter(({ path, before, after }) => {
+    if (before?.mode !== after?.mode || before?.digest !== after?.digest || before?.text !== after?.text) return true;
+    alreadyPresent.set(path, before);
+    return false;
+  });
+  return { patch: { ...patch, changes: remaining }, startsProven, ...(merged && { merged: true }),
+    ...(alreadyPresent.size && { alreadyPresent }), ...(reversals.size && { reversals }) };
+}
+
 /** Only queue observations may defer an exact overlap until authorized preparation. No such exception for an accepted start.
  * With `starts` a commit on the way may also write a path of this patch, but only with exactly the content one of them left there and never back to an
  * earlier one's: anything else, a rollback or a foreign change, is still an advanced base. Returns the patch as it applies on `head`: what the branch
@@ -70,16 +88,21 @@ export async function assertIntegrationBase(git: Git, patch: WorkspacePatch, hea
     }
     assertDisjointHistory(foreign, [...own]);
   }
-  const changes = patch.changes.map(change => { const at = arrived.get(change.path); return at === undefined ? change : { ...change, before: starts!.written.get(change.path)![at]! }; });
+  const preimages = new Map<string, PatchFile | null>();
+  for (const [path, at] of arrived) preimages.set(path, starts!.written.get(path)![at]!);
   // Still as a start left it: undone here. A start that never arrived left nothing.
-  let back = 0;
+  const reversals = new Map<string, PatchFile | null>();
   for (const [path, { first, written }] of undone) {
     budget.entry(); budget.path(path);
-    const now = came.has(path) ? await entry(head, path) : identify(first); if (now === identify(first)) continue;
+    if (!next.has(path)) continue;
+    const now = await entry(head, path); if (now === identify(first)) continue;
+    // Foreign content stays untouched. A reviewed delivery must still account for the missing reversal.
+    reversals.set(path, first);
+    if (!came.has(path)) continue;
     const before = written.find(file => identify(file) === now); if (before === undefined) throw advanced();
-    changes.push({ path, before, after: first }); back++;
+    preimages.set(path, before);
   }
-  if (back) changes.sort((a, b) => a.path < b.path ? -1 : 1);
+  const changes = changesOnStarts(patch, preimages, reversals);
   for (const [index, change] of changes.entries()) {
     budget.entry(); budget.path(change.path);
     const parts = change.path.split('/');
@@ -106,5 +129,6 @@ export async function assertIntegrationBase(git: Git, patch: WorkspacePatch, hea
   let startsProven = starts?.left !== null;
   for (const [path, file] of starts?.left ?? []) { budget.entry(); budget.path(path, 'history'); if (startsProven) startsProven = await entry(head, path) === identify(file); }
   const merged = overlaps.size > 0 && typeof merge === 'function';
-  return { ...(merged ? { merged: true } : {}), patch: arrived.size || back || merged ? { ...patch, changes: changes.filter(change => identify(change.before) !== identify(change.after)) } : patch, startsProven };
+  if (!arrived.size && !reversals.size && !merged) return { patch, startsProven };
+  return remainingChanges(patch, changes, startsProven, reversals, merged);
 }

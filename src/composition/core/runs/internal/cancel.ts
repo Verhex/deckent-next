@@ -1,3 +1,5 @@
+import { workTextProtection } from '#composition/core/secrets/index.js';
+import { protectRunText } from './result-view.js';
 import { type ConfigLoadOptions } from '#platform/index.js';
 import { openSqliteInventoryReader } from '#adapters/index.js';
 import { verifiedPrincipal, RunApplication, runCommandSchema, projectRunView, RunPolicyAuthorization, type RunCommand, type RunCancellation } from '#engine/index.js';
@@ -9,7 +11,8 @@ import { queryFailure } from '#composition/core/query-errors/index.js';
 export async function requestConfiguredRunCancellation(projectRoot: string, input: RunCommand, options: ConfigLoadOptions = {}) {
   try {
     const command = runCommandSchema.parse(input);
-    const { config, layout, document, principal, path } = await loadConfiguredScopeContext(projectRoot, command.scopeId, options, 'write');
+    const context = await loadConfiguredScopeContext(projectRoot, command.scopeId, options, 'write');
+    const { config, layout, document, principal, path } = context;
     const store = {
       async loadRun(scopeId: string, runId: string) {
         const reader = await openSqliteInventoryReader(await path(), { busyTimeoutMs: config.storage.sqlite.busyTimeoutMs });
@@ -24,6 +27,6 @@ export async function requestConfiguredRunCancellation(projectRoot: string, inpu
     const app = new RunApplication(store, verifiedPrincipal(principal), new RunPolicyAuthorization({ async load() { return document; } }));
     const receipt = await app.execute(command);
     return Object.freeze({ schemaVersion: 1 as const, layout,
-      cancellation: Object.freeze({ schemaVersion: 1 as const, commandId: receipt.commandId, run: projectRunView(receipt.snapshot) }) });
+      cancellation: Object.freeze({ schemaVersion: 1 as const, commandId: receipt.commandId, run: protectRunText(projectRunView(receipt.snapshot), await workTextProtection(context, options)) }) });
   } catch (error) { throw queryFailure(error); }
 }

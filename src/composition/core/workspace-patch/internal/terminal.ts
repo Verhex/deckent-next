@@ -2,13 +2,13 @@ import { resolve } from 'node:path';
 import { isCodedError, ErrorRegistry, inspectProductDirectory, type ConfigLoadOptions } from '#platform/index.js';
 import type { AttemptIdentity } from '#domain/index.js';
 import { askCurrent, RunPolicyAuthorization, verificationRunsOf, type DeliveryRecoveryRequest, resolveDeliveryRecovery, inspectDeliveryCommand, queueDeliveryCommandId } from '#engine/index.js';
-import { openSqliteInventoryReader, GitIntegrationDelivery, resolveGitWorkTarget, localPrincipalChannel, localPrincipalPeer } from '#adapters/index.js';
+import { reversedDeliveries, openSqliteInventoryReader, type GitWorkingTreeDelivery, GitIntegrationDelivery, resolveGitWorkTarget, localPrincipalChannel, localPrincipalPeer } from '#adapters/index.js';
 import type { AskedDelivery, AuthorityWitness, DeliveryAskPort, EffectAnswer, EffectConfirmation, EffectConfirmationView, IntegrationDeliveryCommand, IntegrationAdoptionCommand, IntegrationRollbackCommand, WorkingTreeRollbackCommand } from '#engine/index.js';
 import { type ReferenceTarget, deliverWorkspaceIntegrationWithConfirmation, rollbackWorkingTreeDeliveryWithConfirmation } from './delivery.js';
 import { adoptWorkspaceIntegrationWithConfirmation, rollbackWorkspaceIntegrationWithConfirmation } from './adoption.js';
 import { loadConfiguredScopeContext } from '#composition/core/scoped-request/index.js';
 import { workspacePatchContext } from './configured.js';
-import { inspectConfiguredWorkspaceIntegration } from './integration.js';
+import { checkConfiguredWorkspaceIntegration, inspectConfiguredWorkspaceIntegration } from './integration.js';
 
 // Receipt replay and verified reconciliation happen before the delivery application requests publication authority.
 const refuseReservedDeliveryPublication = async () => { throw ErrorRegistry.createError('CLI_TASK_DELIVERY_COMMAND_ID_RESERVED'); };
@@ -34,7 +34,7 @@ async function readDelivery(root: string, identity: AttemptIdentity, options: Co
   const c = await workspacePatchContext(root, identity, { ...options, force: true, heal: false }, false, 'read', true, 'require', binding);
   await c.authorization.authorizeIdentity(command?.schemaVersion === 2 ? 'adopt-integration' : 'deliver-integration', identity, c.principal);
   const store = await openSqliteInventoryReader(await c.path(), { busyTimeoutMs: c.config.storage.sqlite.busyTimeoutMs });
-  try { return await inspectDeliveryCommand(store, identity, c.principal, command); } finally { store.close(); }
+  try { return await inspectDeliveryCommand(store, identity, c.principal, command, command ? undefined : await reversedDeliveries(await c.path(), c.config, identity)); } finally { store.close(); }
 }
 /** The Runs the adoption step may offer for this delivery; each is still read under its own grants. */
 async function verificationRunIds(root: string, identity: AttemptIdentity, deliveryCommandId: string, limit: number, options: ConfigLoadOptions, binding?: string) {
@@ -75,6 +75,8 @@ export function interactiveDeliveryHandlers(answer: (view: EffectConfirmationVie
       const git = { ...c.config.execution.git, ...(await resolveGitWorkTarget(resolve(root), c.config.execution, c.layout)).git, workspaceRoot: await inspectProductDirectory(c.layout, 'workspaces') };
       const candidate = 'integrationCommandId' in input ? (await inspectConfiguredWorkspaceIntegration(root, { schemaVersion: 1, identity: input.identity, commandId: input.integrationCommandId }, options)).manifest : null;
       const asked = view.operation === 'rollback-integration' ? 'rollback' as const : await recorded(input.identity);
+      // The private commit includes inherited files. Only the writer's effective change belongs on the files card.
+      if (view.operation === 'deliver-integration' && view.changes) return card(view, asked);
       return card({ ...view, ...await new GitIntegrationDelivery(candidate ? { ...git, sourceRoot: candidate.workspace } : git).describe(view.from, view.to) }, asked);
     },
   });
@@ -94,14 +96,21 @@ export function interactiveDeliveryHandlers(answer: (view: EffectConfirmationVie
     } finally { store.close(); }
     await witness.assertAvailable();
     const { command, plan: { ref, commit } } = original;
-    let reference: ReferenceTarget | undefined;
+    let reference: ReferenceTarget | undefined, files: GitWorkingTreeDelivery | undefined;
     try {
       // No confirmation capability: the application can only replay or finish an already verified effect.
-      const result = await deliverWorkspaceIntegrationWithConfirmation(root, command, fresh, undefined, c.runControlBinding(), value => { reference = value; });
+      const result = await deliverWorkspaceIntegrationWithConfirmation(root, command, fresh, undefined, c.runControlBinding(), value => { if ('repo' in value) reference = value; else files = value; });
       return { state: 'completed', ref: result.plan.ref, commit: result.plan.commit, commandId, application: result.application } as const;
     } catch (error) {
       const busy = (cause: unknown) => isCodedError(cause, 'PATCH_CONFLICT') && cause.params?.['reason'] === 'publication-busy';
       let publisherBusy = busy(error);
+      if (files && isCodedError(error, 'DELIVERY_INTERACTIVE_REQUIRED') && !queueDeliveryCommandId.hasReservedPrefix(commandId)) {
+        const { effective } = await checkConfiguredWorkspaceIntegration(root, command.identity, fresh);
+        if (effective && await files.remaining(original.plan, effective)) {
+          await witness.assertAvailable();
+          return { state: 'remaining', candidateCommandId: command.integrationCommandId } as const;
+        }
+      }
       // Only the unconfirmed application's refusal after a missing ref allows this second, read-only probe.
       if (reference && isCodedError(error, 'DELIVERY_INTERACTIVE_REQUIRED') && !queueDeliveryCommandId.hasReservedPrefix(commandId)
         && await reference.target.publicationAbsent(original.plan).catch(cause => { publisherBusy = busy(cause); return false; })) {

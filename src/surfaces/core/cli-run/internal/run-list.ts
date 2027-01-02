@@ -1,7 +1,7 @@
 import { emit, isCodedError, t, terminalSafeText, type Locale } from '#platform/index.js';
 import { formatAgo, runTitle } from '#surfaces/core/cli-human/index.js';
 import { cliMode, cliTableStyle, renderCliTable } from '#surfaces/core/cli-human/index.js';
-import { runProgressionLines } from '#surfaces/core/recovery-text/index.js';
+import { runProgressionLines, workTextLines } from '#surfaces/core/recovery-text/index.js';
 import type { RunProgressionDiagnostic, RunView } from '#engine/index.js';
 import type { RunCommandContext } from './context.js';
 import { damagedRunLines, familyScope, olderRunsLine, readScopeRunPage, wholeRunReads, runHumanIo, runStateWord, scopeLine, shownId } from './run-human.js';
@@ -11,8 +11,8 @@ import REGISTRY from './run.json' with { type: 'json' };
 function renderRunTable(runs: readonly RunView[], context: RunCommandContext, locale: Locale, observations: ReadonlyMap<string, RunProgressionDiagnostic>): string {
   const ids = runs.map(run => run.runId);
   return renderCliTable([{ header: t('cli.run.list.col.id', {}, locale), shrink: false }, { header: t('cli.run.list.col.state', {}, locale), shrink: false },
-    { header: t('cli.run.list.col.tasks', {}, locale), align: 'right', shrink: false }, { header: t('cli.run.list.col.title', {}, locale) }],
-  runs.map(run => [shownId(run.runId, ids), [runStateWord(run, locale, true), ...runProgressionLines(run, observations.get(run.runId), locale).slice(0, 1)].join(' · '), `${run.tasks.filter(task => task.phase === 'accepted').length}/${run.tasks.length}`, runTitle(run, locale)]),
+    { header: t('cli.run.list.col.tasks', {}, locale), align: 'right', shrink: false }, { header: t('cli.run.list.col.title', {}, locale), work: true }],
+  runs.map(run => [shownId(run.runId, ids), [runStateWord(run, locale, true), ...(run.workTextHidden ? [] : runProgressionLines(run, observations.get(run.runId), locale).slice(0, 1))].join(' · '), `${run.tasks.filter(task => task.phase === 'accepted').length}/${run.tasks.length}`, runTitle(run, locale)]),
   cliTableStyle(context));
 }
 
@@ -43,7 +43,8 @@ export async function runList(values: ReadonlyMap<string, string>, json: boolean
     ...(data.runs.length ? [renderRunTable(data.runs, context, locale, observations), t('cli.run.list.footer', { shown: data.runs.length, total: ids.length }, locale), ...older]
       : damaged.length ? [] : [t('cli.run.list.empty', { scope: data.scopeId }, locale)]),
     ...damagedRunLines(damaged, ids, scope.scopeId, locale),
-    ...data.runs.flatMap(run => runProgressionLines(run, observations.get(run.runId), locale, shownId(run.runId, data.runs.map(row => row.runId)))),
+    ...new Set(data.runs.flatMap(run => workTextLines(run.workTextHidden, locale))),
+    ...data.runs.flatMap(run => runProgressionLines(run, observations.get(run.runId), locale, shownId(run.runId, data.runs.map(row => row.runId))).slice(run.workTextHidden ? 1 : 0)),
     ...refusedLines(data.refused, locale),
   ].join('\n')) });
 }

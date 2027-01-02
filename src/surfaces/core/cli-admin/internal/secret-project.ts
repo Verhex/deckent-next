@@ -12,7 +12,7 @@ interface SecretGrantView { readonly name: string; readonly project: string; rea
 export type SecretGrantHandler = (root: string, input: { readonly scopeId: string; readonly name: string; readonly action: 'grant' | 'revoke'; readonly target?: SecretProjectTarget }, options: ConfigLoadOptions) => Promise<SecretGrantView>;
 /** `secret set|delete --project`: the project's own vault, in this process at the person's terminal (value null: delete). */
 export type ProjectSecretHandler = (root: string, input: { readonly scopeId: string; readonly name: string; readonly value: string | null }, options: ConfigLoadOptions)
-  => Promise<{ readonly name: string; readonly project: string; readonly removed: boolean }>;
+  => Promise<{ readonly name: string; readonly project: string; readonly removed: boolean; readonly declarationRequired?: boolean }>;
 export type SecretHandoverHandler = (root: string, input: { readonly scopeId: string; readonly target?: SecretProjectTarget }, options: ConfigLoadOptions) => Promise<{ readonly project: string; readonly handedOverAtMs: number | null }>;
 
 /** `handover`: the target also names the vault record the handover card is about. */

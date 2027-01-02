@@ -1,10 +1,11 @@
 {
-  "$comment": "SA1 (owner 389): the built-in agent package this build accepts. `publisher` (name and Ed25519 SPKI public key, base64) and `manifestDigest` come together from `scripts/agent-package.mjs sign` and never from the package itself; while both are null the product offers no package. `revoked` closes a publisher key or a package version for every installation of this release. `firstKindHint`: the signed WorkClass hint that follows the class of the installation's first registered work kind.",
+  "$comment": "SA1 (owner 389): the built-in agent package this build accepts. `publisher` (name and Ed25519 SPKI public key, base64) and `manifestDigest` come together from `scripts/agent-package.mjs sign` and never from the package itself; while both are null the product offers no package. `revoked` closes a publisher key or a package version for every installation of this release. `released`: every earlier version that shipped, oldest first, with its publisher, its `manifestDigest` and the sha256 digest of its signed file; `sign` adds to it and no entry is ever removed or changed, because jobs accepted with that version still need the file. `firstKindHint`: the signed WorkClass hint that follows the class of the installation's first registered work kind.",
   "schemaVersion": 1,
   "packageId": "deckent/first-agents",
   "version": "1.0.0",
   "manifestDigest": null,
   "publisher": null,
+  "released": [],
   "revoked": { "keyIds": [], "packages": [] },
   "firstKindHint": "feature",
   "members": [
@@ -12,7 +13,7 @@
     { "kind": "skill", "id": "independent-review", "version": 1, "purposeKey": "agents.package.purpose.independent-review", "availability": "ready" },
     { "kind": "skill", "id": "outcome-walk", "version": 1, "purposeKey": "agents.package.purpose.outcome-walk", "availability": "ready" },
     { "kind": "agent", "id": "deckent-author", "version": 1, "purposeKey": "agents.package.purpose.author", "availability": "ready" },
-    { "kind": "agent", "id": "deckent-reviewer", "version": 1, "purposeKey": "agents.package.purpose.reviewer", "availability": "waits-reviewer-step" },
+    { "kind": "agent", "id": "deckent-reviewer", "version": 1, "purposeKey": "agents.package.purpose.reviewer", "availability": "ready" },
     { "kind": "agent", "id": "deckent-walker", "version": 1, "purposeKey": "agents.package.purpose.walker", "availability": "waits-walker-step" }
   ]
 }

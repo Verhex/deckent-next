@@ -17,6 +17,8 @@ it('U4-1p: normal SDK and runtime entrypoints park/replay before any Brain plann
   const planning = vi.spyOn(BrainPlanApplication.prototype, 'plan').mockRejectedValue(new Error('must not plan'));
   const command = { schemaVersion: 1 as const, scopeId: 's', commandId: 'request', intent: 'Inspect the purchase process' };
   try {
+    await expect(planRuntimeRun('/unused', { ...command, intent: 'Use hf_' + 'Q'.repeat(34) }))
+      .rejects.toMatchObject({ code: 'WORK_TEXT_SECRET_REFUSED', params: { field: 'intent' } });
     const parked = await planConfiguredRun('/unused', command), replay = await planRuntimeRun('/unused', command);
     expect(parked).toMatchObject({ schemaVersion: 2, kind: 'intent', intent: { status: 'parked', fact: { reason: 'WORKER_SETUP_PENDING' } }, run: null });
     expect(replay).toEqual(parked); expect(planning).not.toHaveBeenCalled();

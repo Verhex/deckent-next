@@ -1,5 +1,6 @@
+import { assertWorkText } from '#capabilities/index.js';
 import { identitySchema, counterSchema, brainPlanCommandInputSchema, encodeCommandProjection, isAiPrincipal, type BrainPlanCommand, type VerifiedPrincipal } from '#domain/index.js';
-import { ErrorRegistry, sha256, type TrustedClock } from '#platform/index.js';
+import { ErrorRegistry, sha256, type KnownSecretSnapshot, type TrustedClock } from '#platform/index.js';
 import { authenticate, type PrincipalVerifier } from '#engine/core/authentication/index.js';
 import type { RunAuthorization } from '#engine/core/runs/index.js';
 import type { RunProposalResult } from './proposal-application.js';
@@ -14,7 +15,7 @@ const conflict = (): never => { throw ErrorRegistry.createError('RUN_PROPOSAL_CO
 export class RunIntentApplication {
   constructor(private readonly store: RunProposalStore, private readonly verifier: PrincipalVerifier, private readonly authorization: RunAuthorization,
     private readonly clock: TrustedClock, private readonly facts: (scopeId: string, principal: VerifiedPrincipal) => Promise<SetupIntentFact | null>,
-    private readonly person: (action: 'release' | 'cancel' | 'start') => Promise<void>) {}
+    private readonly person: (action: 'release' | 'cancel' | 'start') => Promise<void>, private readonly known?: KnownSecretSnapshot) {}
   private async principal(command: BrainPlanCommand, credential?: unknown) {
     const principal = await authenticate(this.verifier, credential, command.scopeId);
     await this.authorization.authorize('inspect', { schemaVersion: 1, scopeId: command.scopeId, runId: this.runId(command) }, principal);
@@ -30,6 +31,7 @@ export class RunIntentApplication {
       if (kept.digest !== digest) conflict();
       return intentResult(kept);
     }
+    assertWorkText(command.intent, 'intent', this.known);
     const observed = await this.facts(command.scopeId, principal);
     if (!observed || observed.ready) return null;
     const fact = setupIntentFactSchema.parse(observed), runId = this.runId(command);

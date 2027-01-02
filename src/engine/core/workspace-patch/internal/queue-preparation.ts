@@ -1,3 +1,4 @@
+import { assertReviewedPatch } from './review.js';
 import { criterionWithin, type ArtifactStore } from '#capabilities/index.js';
 import { verifiedPrincipal } from '#engine/core/authentication/index.js';
 import { candidateEvidenceSchema, CandidateBindingError, type TargetQueueRecord, type VerifiedPrincipal } from '#domain/index.js';
@@ -48,6 +49,7 @@ export function createWorkspaceQueuePreparation(c: QueuePreparationContext, stor
       const prepared = await integrations.prepare({ schemaVersion: 1, identity: record.request.identity, commandId: ids.candidate, proposal: checked.proposal, ...(record.request.replacesCommandId ? { replacesCommandId: record.request.replacesCommandId } : {}) }, store);
       const patch = (await patches.preview(record.request.identity, undefined, true)).patch;
       const effective = await target.effective?.(prepared.manifest, patch);
+      assertReviewedPatch(proof.original, patch, effective);
       if (effective?.merged) patches.assertScope(await patches.scope(patch.identity, effective.patch));
       const plan = await ports.delivery.plan({ schemaVersion: 1, commandId: ids.delivery, identity: record.request.identity, integrationCommandId: ids.candidate },
         prepared.manifest, effective?.patch ?? patch, { ...queueCommitMetadata(record, proof.original), ...(effective?.merged ? { merged: true } : {}) });

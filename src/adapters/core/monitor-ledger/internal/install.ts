@@ -1,7 +1,7 @@
 import { userInfo } from 'node:os';
 import { lstat } from 'node:fs/promises';
 import { dirname } from 'node:path';
-import { CONFIG_FIELDS, resolveLocale, createDefaultConfig, envValue, inspectProductDirectory, inspectProductFile, loadGlobalConfig, productResourcePath, readJsonFile, resolveGlobalConfigReadPath,
+import { getConfigKnownSecrets, CONFIG_FIELDS, resolveLocale, createDefaultConfig, envValue, inspectProductDirectory, inspectProductFile, loadGlobalConfig, productResourcePath, readJsonFile, resolveGlobalConfigReadPath,
   resolveProductLayout, type Environment, type Locale, type ResolvedConfig } from '#platform/index.js';
 import { fullAutoGrant, isAiPrincipal, sameAttemptIdentity, executionRegistrySchema, workerEventSchema, type AttemptIdentity, type WorkerEvent, type RunSnapshot } from '#domain/index.js';
 import { readLocalOsIdentity } from '#adapters/core/local-principal/index.js';
@@ -10,8 +10,10 @@ import { FileArtifactStore } from '#adapters/core/file-artifacts/index.js';
 import { FilePolicySource } from '#adapters/core/file-policy/index.js';
 import { readWorkerEventTail, readWorkerSidecars } from '#adapters/core/worker-observation/index.js';
 import { emptyWorkerContent, readMonitorWorkerContent, summarizeMonitorWorkerEvent } from './worker-content.js';
+import { refusalPaths } from './secret-refusal.js';
 import { monitorRecoveryRollout } from './recovery.js';
 import { indexMonitorLedger, readPastFailureLogs, scanMonitorLedger, type MonitorAttemptFiles } from './reader.js';
+import { rollbackEvidence } from './rollback.js';
 import { authorizeMonitorDelivery } from './receipt-observation.js';
 import limits from './display-limits.json' with { type: 'json' };
 
@@ -29,7 +31,7 @@ const scanLimits = (config: ResolvedConfig) => ({ busyTimeoutMs: config.storage.
 /* The same admitted page and output decisions as the monitor, without its installation map and worker content. */
 export async function readMonitorStatus(config: ResolvedConfig, scope: MonitorReadScope, scopeId: string, readOutput: (identity: AttemptIdentity) => Promise<boolean>) {
   const path = await inspectProductFile(config.productLayout, 'ledger', ['-wal', '-shm', '-journal']);
-  const { reading } = scanMonitorLedger(path, { ...scanLimits(config), scope }, undefined, scopeId);
+  const { reading } = scanMonitorLedger(path, { ...scanLimits(config), scope }, undefined, scopeId, await rollbackEvidence(config));
   return authorizeMonitorDelivery(reading, readOutput);
 }
 
@@ -41,7 +43,7 @@ export async function prepareMonitorInstall(config: ResolvedConfig, env: Environ
   const layout = config.productLayout, locale = resolveLocale(undefined, env, config.language);
   const ledger = await inspectProductFile(layout, 'ledger', ['-wal', '-shm', '-journal']);
   const scan = scanMonitorLedger(ledger,
-    { ...scanLimits(config), ...(run ? { run } : {}), ...(scope ? { scope } : {}) }, retained);
+    { ...scanLimits(config), ...(run ? { run } : {}), ...(scope ? { scope } : {}) }, retained, undefined, await rollbackEvidence(config));
   // Reject stale/future result views before any output decision or read, including receipt observations.
   const scoped = expected ? { ...scan.reading, runs: scan.reading.runs.filter(value => value.snapshot.revision === expected.revision
     && value.snapshot.identity.layoutRevision === expected.layoutRevision) } : scan.reading;
@@ -54,7 +56,7 @@ export async function prepareMonitorInstall(config: ResolvedConfig, env: Environ
   return { reading, async readShown(identities: readonly AttemptIdentity[], failures: readonly AttemptIdentity[] = []): Promise<MonitorLedgerReading> {
     const among = (list: readonly AttemptIdentity[], files: MonitorAttemptFiles) => list.some(identity => sameAttemptIdentity(identity, files.identity));
     const selected = scan.files.filter(files => among(identities, files) || (files.failed && among(failures, files)));
-    type SelectedContent = { signal?: { receivedAt: number | null; freshness: WorkerSidecars['heartbeat']['freshness'] }; content?: MonitorWorkerContent; firstFailure?: string | null; failedTests?: MonitorFailedTests; recentEvents?: readonly MonitorEvent[]; diagnostics?: readonly string[]; observedEndAtMs?: number | null };
+    type SelectedContent = { secretRefusal?: { code: 'WORKER_TREE_SECRET_REFUSED'; paths: string }; signal?: { receivedAt: number | null; freshness: WorkerSidecars['heartbeat']['freshness'] }; content?: MonitorWorkerContent; firstFailure?: string | null; failedTests?: MonitorFailedTests; recentEvents?: readonly MonitorEvent[]; diagnostics?: readonly string[]; observedEndAtMs?: number | null };
     // Each call reports into its own list: the shared one stays the capture's, and a frozen result list is never pushed to again.
     const extra = new Map<string, SelectedContent>(), notes = [...diagnostics];
     for (const files of selected) {
@@ -65,7 +67,11 @@ export async function prepareMonitorInstall(config: ResolvedConfig, env: Environ
         if (!(await readOutput(files.identity))) { extra.set(key, { content: emptyWorkerContent('denied'), firstFailure: null, diagnostics: ['output-denied'] }); continue; }
         if (!among(identities, files)) { const failure = await failureEvidence(artifacts, files);
           extra.set(key, { firstFailure: failure.line, ...(failure.failedTests ? { failedTests: failure.failedTests } : {}) }); continue; }
-        const found: SelectedContent = { content: await readMonitorWorkerContent(artifacts, files, contentNamespace, locale) };
+        const found: SelectedContent = { content: await readMonitorWorkerContent(artifacts, files, contentNamespace, locale, getConfigKnownSecrets(config)) };
+        if (files.secretRefused) {
+          const paths = await refusalPaths(config, files.identity).catch(error => { notes.push(code(error)); return ''; });
+          found.secretRefusal = { code: 'WORKER_TREE_SECRET_REFUSED', paths };
+        }
         if (files.failed) {
           const failure = await failureEvidence(artifacts, files);
           Object.assign(found, { firstFailure: failure.line, ...(failure.failedTests ? { failedTests: failure.failedTests } : {}), ...(files.events ? { recentEvents: await sealedEvents(artifacts, files, locale) } : {}) });

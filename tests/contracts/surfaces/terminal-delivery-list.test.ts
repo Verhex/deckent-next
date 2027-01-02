@@ -1,3 +1,4 @@
+import { snapshotKnownSecrets } from '#platform/index.js';
 import { afterEach, expect, it } from 'vitest';
 import type { RunView } from '#engine/index.js';
 import type { WorklineLedgerPorts } from '#surfaces/core/terminal-ledger/index.js';
@@ -12,11 +13,11 @@ import { mountWorkline, settle, until, WORKLINE_TEST_LABELS } from '../support/w
 const WORDS = deliveryWindowLabels('en'), ESC = '\u001b';
 const mounted: Array<{ unmount(): void }> = [];
 afterEach(() => { for (const view of mounted.splice(0)) view.unmount(); });
-function harness(scopeRuns: readonly RunView[]) {
+function harness(scopeRuns: readonly RunView[], value?: string) {
   const recorded = recordingPort({}), ledger = { inspectRun: async (id: string): Promise<RunView | null> => scopeRuns.find(item => item.runId === id) ?? null };
   const ports = Object.assign(ledger, { scopeId: 's', workerHeartbeatMs: 60_000, listRunIds: async () => scopeRuns.map(item => item.runId),
     listWorkers: async () => ({ schemaVersion: 1, scopeId: 's', sources: [] }), listApprovalPage: async () => ({ items: [], nextAfter: null }) }) as unknown as WorklineLedgerPorts;
-  const view = mountWorkline({ labels: { ...WORKLINE_TEST_LABELS, windows: SLASH_WINDOW_TEST_LABELS, work: workSurfaceLabels('en'), delivery: WORDS }, ledger: ports, pollMs: 25, maxTrackedRuns: 4,
+  const view = mountWorkline({ ...(value && { knownSecrets: snapshotKnownSecrets([{ name: 'EXAMPLE', value }]) }), labels: { ...WORKLINE_TEST_LABELS, windows: SLASH_WINDOW_TEST_LABELS, work: workSurfaceLabels('en'), delivery: WORDS }, ledger: ports, pollMs: 25, maxTrackedRuns: 4,
     delivery: { port: recorded.port, confirmTimeoutMs: 60_000 }, decisionArmMs: 0 }, 160, { rows: 48 });
   mounted.push(view.instance); return { view, ledger, calls: recorded.calls };
 }
@@ -25,6 +26,26 @@ const frame = (h: Harness) => h.view.stdout.frame;
 const press = async (h: Harness, keys: string, ms = 60) => { h.view.stdin.write(keys); await settle(ms); };
 const type = async (h: Harness, keys: string, done: () => boolean, label: string) => { h.view.stdin.write(keys); await until(done, label); };
 
+it('shows the full file rollback command in /deliver while a rollback is unfinished', async () => {
+  const source = awaiting(), task = source.tasks[0]!;
+  const h = harness([{ ...source, tasks: [{ ...task, resultBrief: { ...task.resultBrief!, runDelivery: {
+    schemaVersion: 2, application: 'working-tree', state: 'rolling-back', commit: null, commandId: 'd' } } }] }]);
+  await until(() => frame(h).includes('READY'), 'workline ready');
+  await type(h, '/deliver\r', () => frame(h).includes('Rollback could not be verified'), 'unfinished rollback');
+  expect(frame(h)).toContain('deckent task integration-rollback --scope s --run r --task task');
+  expect(h.calls).not.toContain('prepare');
+});
+
+it('keeps the accepted title in the delivery picker', async () => {
+  const title = ['sk', 'SK'].join('-') + ' ve secret=true', key = 'sk-' + 'X9'.repeat(20);
+  const h = harness([awaiting('r', title), awaiting('other', 'invoice-\u001b[31mexample'), awaiting('key', key)], 'invoice-example');
+  await until(() => frame(h).includes('READY'), 'workline ready');
+  await type(h, '/deliver\r', () => frame(h).includes(WORDS.pickerTitle), 'delivery picker');
+  const row = (id: string) => frame(h).split('\n').find(line => line.includes(' · ' + id + ' · task'));
+  expect(row('r')).toContain(title);
+  expect(row('other')).toContain('[REDACTED]'); expect(row('key')).toContain('[REDACTED]');
+  expect(frame(h)).not.toMatch(/invoice-|X9X9/u);
+});
 it('/deliver opens at once while the Runs are read (Enter picks nothing, Esc leaves), then lists the newest results and counts the older ones in one row', async () => {
   const scopeRuns = Array.from({ length: 8 }, (_, index) => awaiting(`r${index}`, `PART-${index}`)), h = harness(scopeRuns);
   let release = () => {}; const inspect = h.ledger.inspectRun; let held = new Promise<void>(resolve => { release = resolve; });

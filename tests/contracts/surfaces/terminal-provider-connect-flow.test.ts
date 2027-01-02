@@ -9,7 +9,7 @@ import { HumanTextContext } from '#surfaces/core/terminal-render-ink/index.js';
 import { DECISION_ARM_DEFAULT, DECISION_REPEAT_MS, FullscreenWorkline, QuickEscapeContext, WindowStackProvider } from '#surfaces/core/terminal-window/index.js';
 import { terminalPanelLabels } from '#surfaces/core/work-labels/index.js';
 import { until } from '../support/workline-harness.js';
-import { settle, ESC, enterWhenStill, armed, mount, panel, ref, MODELS, modelPort, KINDS, providerPort, inspectDelegationPermission, DOWN, ENTER } from '../support/provider-panel-harness.js';
+import { settle, ESC, enterWhenStill, armed, mount, panel, ref, MODELS, modelPort, KINDS, providerPort, inspectDelegationPermission, DOWN, ENTER, stillFrame } from '../support/provider-panel-harness.js';
 
 describe('connecting a provider without dead ends', () => {
   it('a typed address survives an Enter that confirms nothing, and is offered again under "a new address"', async () => {
@@ -49,6 +49,7 @@ describe('connecting a provider without dead ends', () => {
     const { port } = providerPort(), notes = Array.from({ length: 12 }, (_, index) => `NOTE ${index}`);
     const view = mount(panel('provider', { provider: { ...port, inspect: async () => ({ ...KINDS, notes }) } }).element, 100, 30);
     await until(() => view.frame().includes('NOTE 0'), 'the notes of the list');
+    await stillFrame(view.frame);
     await view.press(`${DOWN}${ENTER}`, 80);
     expect(view.frame()).not.toContain('NOTE 0');
     // An Enter on a list that is still being drawn does not choose, so this one waits for the actions to stand still.

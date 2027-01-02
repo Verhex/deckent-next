@@ -65,7 +65,7 @@ export async function approvalsCommand(argv: readonly string[], context: Approva
   assertInputFields(`${registry.command} ${args.action}`, SCHEMAS[args.action], sent, JSON.stringify(registry.examples[args.action]));
   const result = await handler(sent);
   const decided = args.action === 'decide' && !args.json ? approvalResultRecord(result) : null, work = decided?.success ? await readApprovedWork(decided.data, context, root, { env }, locale) : null;
-  emit(result, { ...sinks, json: args.json, render: value => [renderResult(value, locale, args.verbose, cliTableStyle(context)), ...(work ? [work.text] : [])].join('\n') });
+  emit(result, { ...sinks, json: args.json, render: value => [renderResult(value, locale, args.verbose, cliTableStyle(context)), ...(decided?.success ? settingNext(decided.data, locale) : []), ...(work ? [work.text] : [])].join('\n') });
 }
 
 /** A result as a person reads it: a page as the table, one record (or a decision answer's record) as lines. */
@@ -81,6 +81,8 @@ function renderResult(value: unknown, locale: Locale, verbose: boolean, style: C
   return record.success ? approvalLines(record.data, now, locale, verbose).join('\n') : JSON.stringify(value, null, 2);
 }
 
+const settingNext = (record: ApprovalRecord, locale: Locale) => record.decision?.decision === 'allow' && approvalSubject(record.request).kind === 'config-change'
+  ? [t('config.approval.applyNext', {}, locale)] : [];
 function approvalResultRecord(value: unknown) {
   return approvalRecordSchema.safeParse(value !== null && typeof value === 'object' && 'record' in value ? value.record : value);
 }
@@ -212,7 +214,7 @@ async function approvalCardOutcome(record: ApprovalRecord, reason: string | unde
   const receipt = approvalResultRecord(result);
   if (receipt.success && matchesApprovalDecision(command, receipt.data)) {
     const started = await startApprovedWork(receipt.data, context, context.root ?? process.cwd(), { env: context.env ?? process.env }, locale);
-    return { text: [...approvalLines(receipt.data, Date.now(), locale), ...(started ? [started.text] : [])].join('\n'), recorded: true };
+    return { text: [...approvalLines(receipt.data, Date.now(), locale), ...settingNext(receipt.data, locale), ...(started ? [started.text] : [])].join('\n'), recorded: true };
   }
   return unconfirmed();
 }

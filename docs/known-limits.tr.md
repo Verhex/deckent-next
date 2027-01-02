@@ -54,6 +54,33 @@ son hâliyle okunabilir ([Türkçe](https://github.com/Verhex/deckent-next/blob/
 - **İşçi kapsayıcılarında oturumlar.** Cursor işçisi erişim belirtecinizi alır; orada çalışan kod onu kullanabilir. Codex Docker
   işçisinde her süreç, belirteci görmeden, deneme başına en çok 1.024 istekle aboneliğinizi harcayabilir. Claude aboneliğinin
   Docker işçisi yoktur.
+- **Metindeki anahtar biçimleri.** Süzgeç öneki, uzunluğu ve karakterleri denetler. Aynı biçimdeki bir kimlik
+  gizlenebilir veya işçinin başlamasını engelleyebilir. 20 karakterlik GitLab koşucu anahtarı sıradan bir ad gibi
+  geçebilir: `t1_`, `t2_`, `t3_`, `glrt-` veya `glrtr-` sonrasındaki harfler yalnız küçük ya da yalnız büyükse veya bölüm
+  `RejectsEmptyPayments` gibi büyük harfle başlayan sözcüklerden oluşuyorsa. Ayarlı sırlar yine değerleriyle denetlenir. Süzgeç 1–20 ASCII harf veya rakam ve ardından
+  bir tire içeren GitLab kurum öneklerini tanır. `glpat-` önünde `my-firma-`, `my_firma-` ve `x_` gibi birleşik önekleri de tanır.
+  `glpat-` ifadesinin hemen önünde alt çizgi varsa rakamsız ve tek harf türünden 20 karakterlik bir gövde de geçer.
+  Standart öneki tamamen değiştirilmiş veya alanlara bölünmüş anahtarlar gözden kaçabilir. Süzgeç Grafana Cloud
+  için `glc_eyJvIjoi` biçimini tanır. Mesajlara ve iş kayıtlarına anahtar yazmayın.
+- **Kasa denetiminin kapsamı.** Değer eşlemesi altı UTF-16 biriminden başlar. `test` gibi kısa bir değer,
+  bildirilmemiş proje girdisi veya izinsiz ana kasa girdisi tek başına koruma sağlamaz. Anahtar biçimleri yine denetlenir.
+  Denetim işlem başlarken projenin sahip olduğu erişimi kullanır. Önceki çıktıları geri alamaz.
+  Ajan listesi ve teslim özeti iş başlıklarını okuma anında denetler. Kasa koruması denetlenemiyorsa başlık
+  gizlenir. Başlığın gizlenmesi işin sonucu hakkında bilgi vermez.
+  Kasa oluşturduktan sonra projede `git init` çalıştırmak ya da projeyi alt modüle veya ayrı Git klasörüne çevirmek
+  projeyi kasasından ayırır. Yeni işler durur. Devam etmek için önceki Git düzenine dönün.
+  Ana klasörü taşınmış bağlı bir worktree'de de yeni işler durur. `git worktree repair` ile Git bağını, sonra kasa erişimini onarın.
+  Bilinen değerlerin arasına giren görünmez karakterler (U+200B–U+200D, U+2060, U+FEFF) ve yön denetimleri
+  (U+202A–U+202E, U+2066–U+2069) eşleşmeyi bozmaz. Bu kural başka kodlamaları veya ayrı alanları birleştirmez.
+  Bir Git alt modülü veya ayrı Git klasörü proje kasası kimliği sağlamaz. Doğrulanmış bağlı çalışma ağacı ana ağacın kasasını kullanır.
+  Kasasız bir projede iş açılması sağlayıcı anahtarına erişim vermez.
+  Bekleyen plan okunamazsa veya onayla eşleşmezse kartta kayıtlı maske kalır.
+- **İş metnindeki sırlar.** Görev, başlık, girdiler, kabul metni ve ölçüt açıklamalarında bilinen anahtar biçimleri
+  ve ayarlı sır değerleri aranır. Ayarlanmamış bir parola, `DB_PASSWORD` alanında bile, modelin yazdığı plan dâhil, geçebilir. Onaylamadan önce planı okuyun. `t1_invoice_payment_date`
+  gibi alan adları kullanılabilir. Bağlantı adresinde `password` gibi örnekler ve gövdesiz özel anahtar başlığı
+  geçebilir. İçinde `#` bulunan bağlantı parolası da geçebilir. Ayarlı sır değeri yine isteği durdurur. Dosya taraması ve günlük maskelemesi daha geniş kurallar kullanır.
+  Eski kayıtlar değişmez. İşçi başlamadan önce kişinin isteğinde veya yanıtında eşleşme bulunursa işçi durur.
+  Modelin notunu maskelemek önceki paylaşımları geri alamaz. Erişim bilgilerini sohbete, iş metnine veya inceleme notlarına yazmayın.
 - **Proje dosyalarındaki sırlar.** deckent iş başlamadan bilinen anahtar biçimlerini, Git geçmişinde de deckent'te ayarlı sır
   değerlerini bulur; düz parolaları, geçmişteki diğer sırları ve bağımlılık klasörlerindeki sıkıştırılmış veriyi bulmaz. Tanımlı
   bağımlılıklarda bilinen sır değerleri, reddedilen anahtar dosyaları ve tanınan ikili biçimlerdeki özel anahtarlar ile belirli
@@ -137,10 +164,28 @@ son hâliyle okunabilir ([Türkçe](https://github.com/Verhex/deckent-next/blob/
 
 ## İş, onay ve teslim
 
+- **Yarıda kalan ayar değişikliği onayı tüketebilir.** deckent dosyayı değiştirmeden önce `approvalId` içeren
+  `config-change` denetim kaydını mühürler. İptal veya kesinti dosyanın değişmesini engellese bile onay kullanılmış
+  sayılır. [Değişikliği yeniden istemeden](policy-and-ai.tr.md#bir-ayar-onayını-kaç-kez-kullanabilirim) önce kayıtlı ayarı kontrol edin.
+  `config set` ve `config unset` için komut kimliği vermeden tekrarlanan aynı istek yalnız beklerken aynı kartı kullanır.
+  Onayı uygulamak için ilk istekteki `--command-id` ve `--expect` değerlerini kullanın.
+  BeUser kurulumu veya projenin model erişimi için değişiklik hâlâ gerekiyorsa aynı komutu tekrar çalıştırın.
+  Önceki onay kullanılmışsa, kartı yanıtlama süresi dolmuşsa veya onaydan sonra işlemi sürdürme süresi geçmişse
+  yeni bir kart açılır. Bekleyen istek aynı kartla sürer. Ret geçerliliğini korur. Değişikliği uygulamak için
+  yeni kartı onaylayıp işlemi süresi içinde sürdürün.
+
 - **Teslim, ayarlanmış tek Git deposunda çalışır.** İş sistemlerindeki işin sonucu bu yolla teslim edilmez. Dosyalarınıza yazmak
   için Linux, Git 2.40+, deponun üst klasörü ve Git süzgeci olmayan dosyalar gerekir; değilse `execution.deliveryMode` ayarını
   `reference` yapın. Kuyruk uzak sunucudaki dal korumasını okumaz: korunacak dalları `execution.adoption.protectedTargets` içine
   yazın. `.pem` ve `.key` gibi anahtar dosyaları hiçbir zaman teslim edilmez.
+- **Hedef denetimleri aşamalıdır.** Çalışma hedefi kaydedilirken proje klasörünün kendisi reddedilir. Servis açılışta
+  depo sahipliğini, yalıtımı ve taban dalını ayrıca denetler. Git yalnız projede ayarlıysa da genel hedef servisin
+  açılmasını engelleyebilir. O projede `deckent config unset execution.workTargets --global` ile hedefi kaldırın. Plandaki hedefin geçerli olması dalı taşıma izni vermez.
+  Kayıtlı işteki hatalı hedef olduğu gibi kalır.
+- **Docker işçisinde sürümler birebir eşleşmelidir.** Bağlı CLI sürümü imajdaki sürümü kanıtlamaz.
+  İmaj doğrulanamazsa veya CLI sürümü ölçülemezse şablon değişmez. Docker’ı kontrol edin. CLI’ı içeren güvenilir bir
+  yerel imajı `deckent config set execution.docker.imageId '"sha256:..."'` ile seçin (tam kimliği yazın). Eski ön denetim
+  kayıtları sürüm uyuşmazlığıyla seçenek hatasını ayırt etmez. Nedeni görmek için saklanan çıktıyı okuma izni gerekir.
 - **Çakışan işler.** Farklı işler ya da bir iş ve siz aynı dosyaları düzenleyebilirsiniz; çakışma yalnız teslimde görünür. Plan
   kartı depoyu yazmaz; kart açıkken `execution.workTargets` ayarını değiştirmeyin.
 - **Süre dolması, durma ya da iptalden sonra.** Yeniden başlayan deneme önceki düzenlemeler olmadan başlar; yarıda kesilen adım
@@ -161,10 +206,37 @@ son hâliyle okunabilir ([Türkçe](https://github.com/Verhex/deckent-next/blob/
   sorulmadan başlayıp teslim edileceğini belirler; işçinin kendi çalışma alanında neyi okuyup değiştirebileceğini sınırlamaz.
   Ayarı kapatmak yalnız yeni başlangıçları engeller. Kural değişince `deckent permit status` neyin artık soracağını yazar; sınırı
   yenilemek için açık işlerini de durdurmaya çalışan `deckent permit withdraw` komutunu çalıştırın, sonra yenisini çizin.
-- **Teslim pencereleri.** Geri alma penceresi yoktur: dosyalar teslim edilen içeriği taşırken, gösterilen kimliklerle
-  `deckent task integration-rollback` kullanın. Pencere doğrulama işi başlatamaz; doğrulamayı
+- **Teslim pencereleri.** Geri alma penceresi yoktur. Proje dosyalarını geri almak için ekrandaki kimliklerle
+  `deckent task integration-rollback --scope <kapsam> --run <iş> --task <görev>` çalıştırın.
+  Yarım kalan veya doğrulanamayan geri alma, görevi `/deliver` ve `task deliver` içinde yeni teslime kapatır.
+  Dosyaları veya dalı geri alma kaydıyla karşılaştırın. Dosyaların bir kısmı geri döndüyse kendi düzenlemelerinizi saklayın,
+  dosyaları teslim edilen içerik ve izinlere getirin, sonra aynı komutu çalıştırın. Elle düzenleme tek başına teslimi açmaz.
+  Dosyalar geri dönmüş ve yalnız denetim kaydı eksikse aynı komut onayınızla kaydı tamamlar. Sonraki teslim korunur.
+  Birden çok teslim varsa ilgili makbuzdaki `--delivery-command-id <kimlik>` değerini de belirtin.
+  Pencere doğrulama işi başlatamaz; doğrulamayı
   `deckent run create --verify-delivery <delivery-id>` ile başlatın, sonucunu `deckent task integration-adopt` komutunda
   `--verification-run <run-id>` ile verin. Yapıştırılan tek satırlık `y`, komut satırı sorularında onay sayılabilir.
+- **Ajan işleri anlık görünür.** Önce onayınızı bekleyen işler, sonra diğer açık işler ve kapanan işler gelir.
+  Görev numaraları plandaki sırayı korur. Paralel görevler birlikte başlayabilir. Güncellemek için görünümü yeniden açın.
+  İşler sayfalar arasında yer değiştirebilir. Görünüm çalışanları yoklamadan kayıtlı evreyi gösterir. Onay bekleyişi yalnız
+  inceleme izniyle ve doğrulanmış, süresi dolmamış kartla gösterilir. Liste en fazla 512 görünür işi kapsar. Süzme sırasında
+  ve işler arasında 300 ms sınırı denetlenir. Kısmi liste uyarısı ilk sayfada görünür. Eski işler için `/runs`, kararlar için `/approvals` yazın.
+  İlk sayfada aynı süre içinde en çok bir sayfalık bekleyen plan gösterilir. Hem onayı hem önerilen işi inceleme izni
+  gerekir. Planlar görev satırlarından yer almaz ve karneye girmez.
+  Karne, liste süresinden bağımsız olarak `readRowsMax` kadar görünür ölçümü (varsayılan 5.000) ve kanıtlarını okur.
+  Bu sınırın dışında kalan kabul edilmiş iş, doğrulamasının okunmadığını söyler.
+  Çıktı izni için en fazla bu sayının iki katı kadar ölçüm kimliği denetlenir. Bu sınırda da karne kısmi olarak işaretlenir.
+  Görünüm bozuk ölçümü atlar ve uyarır. İmzalı toplama geçişi bozuk ölçümde durur.
+  Okuma kısmi kaldığında boş karne yalnızca okunan bölümde iş bulunamadığını belirtir.
+  Varsayılan karne son 30 gündeki son 50 kayıtlı görevi kapsar. Karne yalnız inceleyebildiğiniz ve
+  çıktısını okuyabildiğiniz son kayıtlı görevleri sayar. Doğrulaması belirsiz kabul başarı oranına girmez. Teslim için aynı
+  denemenin güncel makbuzu gerekir. Eksik makbuz teslimi kanıtlamaz. Önceki imzalı öneriler ilk sayılarını korur.
+  Güncel karne, tamamlanan bağımsız incelemeyi görev başına bir kez sayar. Kabul ve düzeltme için hem incelenen çıktıya
+  hem inceleyicinin çıktısına bağlı kanıt gerekir. Kararsız veya kanıtsız hüküm sayılmaz. Tamamlanma, hükmün doğruluğunu
+  göstermez. İmzalı toplama kayıtlarında mevcut kabul ölçüsü korunur.
+  Proje dosyalarında karne, geri almayı aynı deneme ve teslim komutuna bağlı mühürlü kayıttan tanır.
+  Elle düzenleme geri alma kaydı oluşturmaz.
+  Eski ölçümlerin kanıt türü korunur. Rapor okunamıyorsa düzeltme gerekçesi gösterilemez.
 - **Ajan karnesi.** Ortamınız yüzünden reddedilen görev yine ajanın karnesine yazılır; kart bunu söyler ve durmuş işi karneye
   yazmadan kapatan komutu verir.
 - **Her yama için kart açmadan teslimin iki yolu vardır.** Kapalı gelen `execution.adoption.workPermit`, plana verilen onayın
@@ -179,8 +251,10 @@ son hâliyle okunabilir ([Türkçe](https://github.com/Verhex/deckent-next/blob/
 - **Teslim çakışması ikinci bir işçi çalıştırabilir.** `/deliver` ya da öneri JSON'undaki `delivery` alanı sonrası uygun görev
   varsayılan olarak bir kez daha denenir ve ek kota ya da para harcar. Önlemek için `targetQueue.reattempts` değerini `0` yapın.
 - **Zincirli teslimlerde sıra önemlidir.** Önce sonraki görevi teslim ederseniz, öncekinin teslimi eski değişikliği geri getirir.
-  deckent bundan önce uyarıp size sorar; başka terminalde zaten açık olan kart yenilenmez. Sırayla teslim edin. Çalışma
-  klasörünüze doğrudan teslim, eski hâline döndürülmüş dosyayı geri almak yerine reddeder.
+  deckent bundan önce uyarıp size sorar; başka terminalde zaten açık olan kart yenilenmez. Sırayla teslim edin.
+  Proje klasöründeki ortak dosya türü, içeriği ve kipiyle özgün tabana veya önceki görevin kayıtlı teslim sonucuna
+  uymalıdır. Fark varsa düzenlemelerinizi koruyun ve işi güncel dosyalarla `/do` üzerinden yeniden isteyin.
+  Düzenlemeleri commit etmek çakışmayı çözmez. Yarım yazım kendiliğinden tamamlanmaz.
 - **İzinli parça teslim edilirken servisi durdurmak.** O teslim gerçekleşmediyse parça artık izninizle kendiliğinden gelmez; deckent
   size kartla sorar.
 
@@ -228,7 +302,34 @@ son hâliyle okunabilir ([Türkçe](https://github.com/Verhex/deckent-next/blob/
 - **Gölge kip ücretsiz değildir.** Hafıza doğrulaması ya da kendiliğinden kurtarma `shadow` iken deckent yine model çağırır, ona
   veri gönderir ve masraf doğurabilir.
 - **Geri alınan yayıncı güveni kesindir.** Kapsam iptal edilen anahtara yeniden güvenemez; sonraki paket yeni anahtar ister.
-- **Kurulu ilk ajanlar yükseltilmez.** O paketin yeni sürümü, öncekinin üstüne kurulmaz.
+- **Bağımsız inceleme için işçi ayarı gerekir.** İlk ajan paketi inceleyicisini aday olarak kurar.
+  [Bağımsız incelemeyi açana](usage-notes.tr.md#hafıza-ajanlar-ve-kurtarma) kadar inceleyici yeni önerilerden iş almaz.
+  Kapatınca başlamış işlerin incelemeleri korunur. Onay bekleyen planları yeniden önerin. Uygun ayrı bir inceleyici
+  veya uygun bir model yoksa öneri durur. Otomatik planlama kodlama girdili iş önerilerinde çalışır. Doğrudan verilen
+  grafiklerde inceleme adımını açıkça tanımlayın. İncelemeli iş açtıktan sonra bağımsız incelemeyi içermeyen bir sürüme
+  dönmeyin. Eski sürüm inceleme ve teslim kurallarını uygulayamaz.
+  Yerel işçi `/deckent/inputs` altındaki `candidate` çıktısını ve salt okunur `_handoff/_review.json` ile `_handoff/_agent.json`
+  dosyalarını okur. Hükmü yalnız son raporun `review` alanı verir. Bu alanda `verdict` (`accept`, `revise` veya `cannot-judge`),
+  `outputDigest` ve varsa `patchDigest` bulunur. Düzeltme için boş olmayan bir `reason` gerekir. Yazar gerekçeyi
+  otomatik düzeltmede `_handoff/_review.json` dosyasında alır. Hüküm alanı yalnız inceleme görevinin rapor şemasına eklenir.
+  Başarısız kabul kontrolü düzeltme talebini destekler ve kabulle çelişir. Raporda dosya listelenebilir.
+  Saklanan yama yine yazarın yamasıyla eşleşmelidir. Doğrudan grafiklerde sonucu kullanan diğer görevleri inceleme kabulüne bağlayın.
+  Doğrudan ve kuyruk üzerinden Git tesliminde incelenen her dosyanın son içeriği, kipi veya silindiği doğrulanmalıdır.
+  Birleştirme, incelenmemiş bir yol veya doğrulanamayan sonuç teslimi kişi onayından önce durdurur.
+  İnceleyicinin kabulü kayıtlı çıktıya bağlı bir model hükmüdür. Teslim izni vermez ve zorunlu sistem doğrulamasını karşılamaz.
+  Yalnız etkilerinin çalışma alanıyla sınırlı olduğu doğrulanmış işler tekrarlanabilir.
+  Belirsiz etki (yerel CLI işçileri dâhil), aynı kanıt ve gerekçenin tekrarı veya kararsız hüküm otomatik düzeltmeyi durdurur.
+  Düzeltme sınırında incelemeyi elle kabul edemezsiniz. Gerekçeyi okuyun, işi reddedin veya kapatın, düzeltmeyi ve
+  destekleyen kanıtı içeren yeni iş açın.
+- **Bağımlı değişikliklerin teslimi.** Proje dosyaları çalıştırma kipi ve silinen dosyalar dâhil kayıtlı değişikliklerle
+  eşleşmelidir. Uyarı kipinde önizleme, doğrudan bağlı görevin adını yalnız o görevin kapsamındaki dosya kayıtlı
+  başlangıç yamasından değişmeden geldiyse gösterir. Zorunlu kapsam denetimi değişikliğin tamamını kontrol eder.
+  Gerçek bir yarım yazımda teslim durur. Devam etmeden önce yazılan ve bekleyen dosyaları inceleyin.
+  Doğrudan referansa teslimde önceki benimsemenin taban olabilmesi için tek bir izinli dal o benimseme kaydındaki
+  commit’i göstermelidir. Dal ilerlemişse veya birden çok dal uygunsa devam etmeden önce hedefi kontrol edin.
+- **İlk ajanların yükseltmesi o kapsamda geri alınmaz.** Eski sürüm yenisinin üstüne kurulmaz. Yükseltme, başka
+  anahtarla imzalandıysa ya da kurulu ajanı veya beceriyi siz değiştirdiyseniz ya da emekliye ayırdıysanız da reddedilir; başka bir kapsam kullanın.
+  Kurulan her sürümün imzalı kopyası en çok 1 GiB tutan paket deposunda saklanır; çok uzun bir yükseltme geçmişi sonraki yükseltmeleri durdurabilir.
 - **İşçi yükü tahmindir.** Yerel işçilerin işlemci ve bellek değerleri faturaya dayanak olmaz.
 
 ## Hub paketleri ve kaldırma

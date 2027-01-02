@@ -45,3 +45,11 @@ describe('run watch', () => {
     expect(changed.fresh[0]!.revision).toBe(2);
   });
 });
+
+it('refreshes both watch paths when work text closes and reopens without a job revision', () => {
+  const run = baseRun(1, 'pending'), first = newRunLedgerEntries(new Map(), [run], 'first');
+  const hidden = newRunLedgerEntries(first.seen, [{ ...run, workTextHidden: 'deck' }], 'closed');
+  expect(hidden.fresh).toMatchObject([{ workTextHidden: 'deck' }]);
+  const opened = newRunLedgerEntries(hidden.seen, [run], 'open');
+  expect(freshRunCards(hidden.seen, opened.fresh).fresh).toHaveLength(1);
+});

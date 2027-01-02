@@ -1,16 +1,17 @@
-import { generateKeyPairSync } from 'node:crypto';
+import { createHash, generateKeyPairSync } from 'node:crypto';
 import { chmod, copyFile, mkdir, mkdtemp, readFile, readdir, rm, symlink, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { configuredScorecards, enrolConfiguredSigner, listConfiguredSigners, revokeConfiguredSigner, type ScorecardServicePort } from '#composition/core/agent-catalog/index.js';
+import { prepareConfiguredCatalogAggregation, configuredScorecards, enrolConfiguredSigner, listConfiguredSigners, revokeConfiguredSigner, type ScorecardServicePort } from '#composition/core/agent-catalog/index.js';
 import { createConfiguredConfigApplication, resolveConfiguredConfigPrincipal } from '#composition/core/config/index.js';
 import { terminalApproval } from '../support/terminal-runtime-client.js';
 import { FileInstallationIdentityStore } from '#adapters/core/installation-files/index.js';
 import { openLocalIntegrityAuthority } from '#adapters/core/local-keyring/index.js';
 import { openSqliteLedger } from '#adapters/core/sqlite-ledger/index.js';
 import { readLocalOsIdentity, withMcpPrincipal } from '#adapters/index.js';
-import { firstRunPolicyTemplate } from '#domain/index.js';
+import { metric } from '../support/catalog-metrics.js';
+import { encodeDeckentJson, firstRunPolicyTemplate } from '#domain/index.js';
 import { clearConfigCache, ErrorRegistry, prepareProductFile, productResourcePath, resolveGlobalConfigPaths, resolveProductLayout } from '#platform/index.js';
 
 // SA1 `deckent agents setup`, scorecards: one card over three durable effects (signing key, shadow mode, service restart) through the real composition.
@@ -56,7 +57,7 @@ async function fixture(mode?: 'on') {
     settings: async (change: (config: Record<string, unknown>) => object) => { await file(configPath, change(JSON.parse(await readFile(configPath, 'utf8')) as Record<string, unknown>)); clearConfigCache(); },
     share: async () => { const target = resolveGlobalConfigPaths(env).platformPath; await mkdir(dirname(dirname(target)), { recursive: true, mode: 0o700 }); await symlink(dirname(configPath), dirname(target)); clearConfigCache(); },
     tree: async () => { const out: string[] = []; for (const row of await readdir(base, { recursive: true, withFileTypes: true })) { const path = join(row.parentPath, row.name); out.push(`${path} ${row.isFile() ? (await readFile(path)).toString('base64') : ''}`); } return out.sort(); },
-    save: () => copyFile(ledger, before), restore: async () => { await copyFile(before, ledger); clearConfigCache(); },
+    ledger, policyPath: productResourcePath(layout, 'policy'), save: () => copyFile(ledger, before), restore: async () => { await copyFile(before, ledger); clearConfigCache(); },
     age: async () => { for (const name of await readdir(signers)) await utimes(join(signers, name), 1, 1); } };
 }
 
@@ -237,4 +238,27 @@ it('an expired approval request, never decided or allowed too long ago, is told 
 it('negative: a policy that refuses the setting blocks before the key is made', async () => {
   const f = await fixture(), cards = f.use(); await f.policy('deny');
   expect(await cards.apply()).toMatchObject({ did: { key: false, mode: false }, state: { status: 'blocked', permission: { mode: 'deny' } } }); expect([await f.keys(), await f.mode()]).toEqual([[], undefined]);
+});
+
+it('setup reads only whether a pass exists, even with restricted output and an unreadable job', async () => {
+  const f = await fixture('on'), { restartConfigDigest } = await import('#engine/core/config/internal/restart-digest.js'), { loadConfig } = await import('#platform/index.js');
+  await f.enrol('e1');
+  const configDigest = restartConfigDigest(await loadConfig(f.root, { ...f.options, heal: false, force: true }) as unknown as Record<string, unknown>);
+  const cards = f.use({ ...stopped, describe: async () => ({ instanceId: 'i1', processId: 1, configDigest, build: { sourceTreeSha256: 'own' } }) });
+  expect((await cards.inspect()).status).toBe('waiting-first-result');
+  const value = metric({ task: 'x' }), bytes = encodeDeckentJson(value as never);
+  const db = openSqliteLedger(f.ledger, { busyTimeoutMs: 1000, journalMode: 'delete', durability: 'full' });
+  try {
+    db.prepare("INSERT INTO run_receipts(scope_id,command_id,command,snapshot) VALUES('scope','p1',?,'{}')").run(JSON.stringify({ action: 'apply-task-evaluation', now: Date.now() - 3600000 }));
+    db.prepare("INSERT INTO acceptance_metrics(scope_id,producer_command_id,run_id,task_id,attempt_id,outcome_kind,record) VALUES('scope','p1',?,'x',?,'task',?)")
+      .run(value.identity.runId, value.identity.attemptId, encodeDeckentJson({ schemaVersion: 1, metric: value, digest: createHash('sha256').update(bytes).digest('hex') } as never));
+  } finally { db.close(); }
+  expect(await prepareConfiguredCatalogAggregation(f.root, f.options, 'on')!.run('scope')).not.toBeNull();
+  const me = readLocalOsIdentity(), policy = JSON.parse(await readFile(f.policyPath, 'utf8')) as { restrictions: unknown[] };
+  policy.restrictions.push({ id: 'private', actions: ['read-output'], scopes: ['scope'], principals: [{ issuer: me.issuer, subject: me.subject }], resource: { kind: 'attempt', ids: ['x-a1'] } });
+  await writeFile(f.policyPath, JSON.stringify(policy)); clearConfigCache();
+  expect.soft((await cards.inspect()).status).toBe('recording');
+  const old = openSqliteLedger(f.ledger, { busyTimeoutMs: 1000, journalMode: 'delete', durability: 'full' });
+  try { old.exec("INSERT INTO runs(scope_id,run_id,revision,snapshot,policy) VALUES('scope','ancient',1,'{}','{}')"); } finally { old.close(); }
+  expect((await cards.inspect()).status).toBe('recording');
 });

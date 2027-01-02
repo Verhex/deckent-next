@@ -1,3 +1,4 @@
+import { rollbackAudit } from '../support/rollback-audit.js';
 import { fixtureDockerRegistry } from '../support/execution-registry.js';
 import { taskGraphSchema } from '#domain/index.js';
 import { EMPTY_KNOWN_SECRETS } from '#platform/index.js';
@@ -960,6 +961,16 @@ describe.skipIf(process.platform !== 'linux')('working-tree delivery crash recov
     expect([removal.archive.members.filter(row => /^\^workspaces\/(run-bases|working-tree-)/u.test(row)), left.filter(file => !rows.some(row => new RegExp(`^${row}`, 'u').test(relative(f.workspaceRoot, file))))])
       .toEqual([rows.map(row => `^workspaces/${row}`), []]);
   });
+  it('does not let an old rollback undo a new delivery of the same bytes', async () => {
+    const f = await fixture(false, 'sha1', true), patch = f.patch('wt', 'a.txt', 'a before\n', 'a after\n');
+    const { plan, manifest } = await planned(f, patch);
+    await f.files.publish(plan, manifest, patch);
+    await f.files.rollback(plan, patch);
+    const next = await f.files.plan({ schemaVersion: 1, commandId: 'new', identity: patch.identity, integrationCommandId: manifest.command.commandId }, manifest, patch, metadata);
+    await f.files.publish(next, manifest, patch);
+    await f.files.rollback(plan, patch);
+    expect(await readFile(join(f.sourceRoot, 'a.txt'), 'utf8')).toBe('a after\n');
+  });
   it('L1c rollback: the yes puts the delivery\'s originals back with the delivery\'s card and authority; a file changed since is refused and nothing is written', async () => {
     const f = await fixture(false, 'sha1', true), p = f.patch('wt', 'a.txt', 'a before\n', 'a after\n'); p.changes.push(f.patch('wt', 'dir/new.txt', null, 'added\n').changes[0]!);
     const cards: import('#engine/index.js').EffectConfirmationView[] = [];
@@ -976,7 +987,7 @@ describe.skipIf(process.platform !== 'linux')('working-tree delivery crash recov
     const receipt = record.intent.patch, clock = { sample: () => ({ wallMs: 1000, monotonicMs: 1 }) };
     const store = { async findDelivery() { return record; }, async loadRun() { return { revision: 1, graph: { tasks: [{ id: 't', acceptanceCriteria: ['exit'] }] }, progress: [{ taskId: 't', phase: 'accepted' }] } as RunSnapshot; } };
     const app = new WorkingTreeRollbackApplication({ async preview() { return { patch: p, receipt, scope: { status: 'unscoped' } }; } } as never, f.files, store, await LocalOsSessionAuthority.create(['s'], 10000, clock),
-      { async authorizeIdentity(action) { expect(action).toBe('deliver-integration'); } }, clock, { async assertAvailable() {}, async confirm(card) { cards.push(card); return async () => {}; } });
+      { async authorizeIdentity(action) { expect(action).toBe('deliver-integration'); } }, clock, { async assertAvailable() {}, async confirm(card) { cards.push(card); return async () => {}; } }, rollbackAudit());
     const command = { schemaVersion: 1 as const, commandId: 'undo', identity: p.identity, deliveryCommandId: record.intent.command.commandId };
     await writeFile(join(f.sourceRoot, 'a.txt'), 'changed by the person\n');
     await expect(app.rollback(command)).rejects.toMatchObject({ code: 'PATCH_WORKING_TREE_CHANGED' });
@@ -985,8 +996,11 @@ describe.skipIf(process.platform !== 'linux')('working-tree delivery crash recov
     expect(await app.rollback(command)).toMatchObject({ status: 'working-tree-rolled-back', paths: ['a.txt', 'dir/new.txt'] });
     expect(await readFile(join(f.sourceRoot, 'a.txt'), 'utf8')).toBe('a before\n'); await expect(readFile(join(f.sourceRoot, 'dir/new.txt'))).rejects.toMatchObject({ code: 'ENOENT' });
     expect(cards.at(-1)).toMatchObject({ operation: 'rollback-working-tree', changes: [{ path: 'a.txt', before: patchDigest('a after\n'), after: patchDigest('a before\n') }, { path: 'dir/new.txt', before: patchDigest('added\n'), after: null }] });
-    expect(await app.rollback({ ...command, commandId: 'undo-again' })).toMatchObject({ status: 'working-tree-rolled-back' }); // already back: nothing rewritten
-    await expect(new WorkingTreeRollbackApplication({} as never, f.files, store, await LocalOsSessionAuthority.create(['s'], 10000, clock), { async authorizeIdentity() {} }, clock, undefined).rollback(command))
+    const shownCards = cards.length;
+    expect(await app.rollback(command)).toMatchObject({ status: 'working-tree-rolled-back', paths: ['a.txt', 'dir/new.txt'] });
+    await expect(app.rollback({ ...command, commandId: 'undo-again' })).rejects.toMatchObject({ code: 'PATCH_ALREADY_ROLLED_BACK' });
+    expect(cards).toHaveLength(shownCards);
+    await expect(new WorkingTreeRollbackApplication({} as never, f.files, store, await LocalOsSessionAuthority.create(['s'], 10000, clock), { async authorizeIdentity() {} }, clock, undefined, rollbackAudit()).rollback(command))
       .rejects.toMatchObject({ code: 'DELIVERY_INTERACTIVE_REQUIRED' });
     // F3 (Astra 3015): a rollback that died after its first file. Its custody entry names the rollback's journal, so the next delivery settles the
     // rollback's own journal (mixed: PARTIAL and stops; all before: interrupted; all after: written), never the delivery's written one.

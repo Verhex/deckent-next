@@ -6,7 +6,7 @@ import { runLifecycleCommandSchema, runQuerySchema, type RunView } from '#engine
 import type { RunCommandContext } from './context.js';
 import { cliRecordText, runTitle } from '#surfaces/core/cli-human/index.js';
 import { damagedRunLines, familyScope, olderRunsLine, pickRun, readScopeRuns, resolveRunId, runStateWord, shownId, type RunHumanIo } from './run-human.js';
-import { runExitLines, runHoldReasonText } from '#surfaces/core/recovery-text/index.js';
+import { workTextLines, runExitLines, runHoldReasonText } from '#surfaces/core/recovery-text/index.js';
 import { renderRunCancellation, runCancellationExitCode } from './cancellation.js';
 import REGISTRY from './run.json' with { type: 'json' };
 
@@ -25,7 +25,7 @@ function controlCard(action: RunControl, run: RunView, scopeId: string, locale: 
     : action === 'resume' ? t('terminal.runControl.resumeTitle', params, locale) : t('terminal.runControl.closeTitle', params, locale);
   const detail = restart ? t('approval.restart.detail', {}, locale) : action === 'cancel' ? t('cli.run.control.cancelDetail', {}, locale) : action === 'hold' ? t('cli.run.control.holdDetail', {}, locale)
     : action === 'resume' ? t('terminal.runControl.resumeDetail', {}, locale) : t('terminal.runControl.closeDetail', {}, locale);
-  return { title, body: [detail, t('cli.run.control.scope', { scope: scopeId }, locale), t('terminal.runControl.state', { state: runStateWord(run, locale), revision: run.revision }, locale),
+  return { title, body: [detail, ...workTextLines(run.workTextHidden, locale), t('cli.run.control.scope', { scope: scopeId }, locale), t('terminal.runControl.state', { state: runStateWord(run, locale), revision: run.revision }, locale),
     ...(action === 'cancel' && run.cancellationRequested ? [t('terminal.cancel.alreadyRequested', {}, locale)] : []), ...extra,
     t('terminal.runControl.identity', { run: run.runId }, locale)].map(line => terminalSafeText(line)),
   options: [{ id: 'yes', label: t('cli.run.control.yes', {}, locale), role: 'yes' as const }, { id: 'no', label: t('cli.run.control.no', {}, locale), role: 'no' as const }] };

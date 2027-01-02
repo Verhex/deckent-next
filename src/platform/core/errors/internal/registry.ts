@@ -449,7 +449,7 @@ const coreDefinitions: ErrorDefinitions = errorTable('core', {
   DELIVERY_INTENT_MISSING: 'error', DELIVERY_REATTEMPT_EXHAUSTED: 'error', DELIVERY_REATTEMPT_NOT_ELIGIBLE: 'error', DELIVERY_REATTEMPT_EFFECTS: 'error',
   DELIVERY_REATTEMPT_FAILED: 'error', WORKER_INACTIVITY_STOPPED: 'error', TASK_STALL_RETRY_EXHAUSTED: 'error', WORKER_INACTIVITY_POLICY_INVALID: 'error',
   // D2b (owner 2026-10-18): a Run's delivery intent is admitted only from a verified human with an approved card; the service re-queue is bounded.
-  WORK_PERMIT_HOLD: 'error', START_PERMIT_REFUSED: 'error', DELIVERY_INTENT_NOT_ADMITTED: 'error', QUEUE_REQUEUE_EXHAUSTED: 'error', CANDIDATE_MISMATCH: 'error', CANDIDATE_NOT_ACCEPTED: 'error',
+  WORK_PERMIT_HOLD: 'error', START_PERMIT_REFUSED: 'error', DELIVERY_INTENT_NOT_ADMITTED: 'error', QUEUE_GIT_TARGET_INVALID: 'config', QUEUE_REQUEUE_EXHAUSTED: 'error', CANDIDATE_MISMATCH: 'error', CANDIDATE_NOT_ACCEPTED: 'error',
   DELIVERY_INTERACTIVE_REQUIRED: 'error', DELIVERY_CONFIRMATION_DECLINED: 'error', DELIVERY_CONFIRMATION_UNANSWERED: 'error', PATCH_INTEGRATION_PENDING: 'error', PATCH_CONFLICT: 'error',
   PATCH_BASE_ADVANCED: 'error',
   // K6 (owner 2026-09-30 A): the work target enforces task scope; params count, paths (first 16, repository-relative), omitted.
@@ -470,7 +470,7 @@ const coreDefinitions: ErrorDefinitions = errorTable('core', {
   PATCH_WORKING_TREE_FILTERED: 'error',
 }), {
   PATCH_WORKING_TREE_GIT_VERSION: { category: 'error', launch: 'permanent', render: (p, l) => ({ message: t('error.PATCH_WORKING_TREE_GIT_VERSION', p, l) }) },
-}, plainErrors('error.', { PATCH_WORKING_TREE_NOT_WRITTEN: 'error', PATCH_WORKING_TREE_CHANGED: 'error' }), {
+}, plainErrors('error.', { PATCH_WORKING_TREE_NOT_WRITTEN: 'error', PATCH_WORKING_TREE_CHANGED: 'error', PATCH_ALREADY_ROLLED_BACK: 'error', PATCH_ROLLBACK_AMBIGUOUS: 'error' }), {
   // Params limit (bytes), maxEntries; without them (a later view of the recorded refusal) the summary stands.
   PATCH_WORKING_TREE_LISTING_LIMIT: { category: 'error', launch: 'permanent', render: (p, l) => ({ message: p['limit'] === undefined ? t('error.PATCH_WORKING_TREE_LISTING_LIMIT.summary', p, l) : t('error.PATCH_WORKING_TREE_LISTING_LIMIT', p, l) }) },
   PATCH_WORKING_TREE_COPY_LIMIT: { category: 'error', launch: 'permanent', render: (p, l) => ({ message: t('error.PATCH_WORKING_TREE_COPY_LIMIT', p, l) }) },
@@ -701,7 +701,7 @@ const coreDefinitions: ErrorDefinitions = errorTable('core', {
   CONFIG_CONCURRENT_REVISION_HOLD: { category: 'config', render: (p, l) => ({ message: p.reason === 'global-target-changed'
     ? t('error.CONFIG_CONCURRENT_REVISION_HOLD.globalTarget', p, l) : t('error.CONFIG_CONCURRENT_REVISION_HOLD', p, l) }) },
 }, plainErrors('error.', {
-  CONFIG_APPROVAL_STALE: 'config',
+  CONFIG_APPROVAL_STALE: 'config', CONFIG_APPROVAL_USED: 'config',
   CONFIG_APPROVAL_REQUIRED: 'config', CONFIG_WRITE_LOCKED: 'config', CONFIG_VERSION_UNSUPPORTED: 'config', CONFIG_SECTION_DUPLICATE: 'config',
   CONFIG_RECORD_INVALID: 'config', CONFIG_SECTION_INVALID: 'config', CONFIG_KEY_UNKNOWN: 'usage', LAYOUT_VERSION_UNSUPPORTED: 'config', LAYOUT_ROOT_INVALID: 'config',
   LAYOUT_RESOURCE_INVALID: 'config', LAYOUT_RESOURCE_UNKNOWN: 'config', LAYOUT_PATH_UNEXPRESSIBLE: 'config', CONFIG_VALIDATION: 'config',

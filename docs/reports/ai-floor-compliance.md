@@ -2567,8 +2567,8 @@ Regenerate: `npm run report:ai-floor`. Check without writing: `npm run report:ai
 - `src/domain/core/provider-catalog/internal/native-cli.ts`: `5cc61f97f68a82bbeebbb61c766c2992424b39ebf4b0de22f53d337d7a88c11f`
 - `src/domain/core/provider-catalog/internal/worker-effort.ts`: `18072f14a324e255c663dec0e94fb29199e2d58304f5532222b95399208b2458`
 - `src/domain/core/provider-catalog/internal/worker-readiness.ts`: `a07b64e7ba1eaba15497f114fdb53064bd30020e719a627c242e29037e2e4c70`
-- `src/domain/core/worker-event/index.ts`: `523e1ff6b91b0057787dd4f7bea0560965165877a0c929186fd7a365c940d0a7`
+- `src/domain/core/worker-event/index.ts`: `dbfa29b581a3f7db3bdf7e696f36e1f1fb7e3a00a05cb260aa35d0550891e0ea`
 - `src/domain/core/worker-event/internal/contract.ts`: `e4e5053801ddb940ae10a095bf1cd95d870bbd83862ad4680cdfce3442b0441c`
 - `src/domain/core/worker-event/internal/models.ts`: `9f8331c2a37e17818baf907ce9909841d1cbafb1a993197840ce5ed004b213b1`
 - `src/domain/core/worker-event/internal/quota.ts`: `7f795cb7dfaece7c6bb0e0d08a4d67c59641d17c66532c65b373423f37b99fe7`
-- `src/domain/core/worker-event/internal/report.ts`: `b615bc0e7760b0f46dffff34f3d671c230c99ea84af4854bcd20744e6ed1bcc1`
+- `src/domain/core/worker-event/internal/report.ts`: `c31ba9907c3da51fff18537ef9d9a92f3fb6186d37563f4c8f599f23ea9e5a39`

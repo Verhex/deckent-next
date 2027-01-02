@@ -172,10 +172,11 @@ export class SqliteAttemptStore implements AttemptStore, DispatchStore, RunBound
   async finishIntegration(intent: IntegrationIntent, receipt: ArtifactReceipt) { return new SqliteIntegrationJournal(this.db).finishIntegration(intent, receipt); }
   async loadIntegration(query: IntegrationQuery) { return readIntegration(this.db, query); }
   async loadDelivery(command: IntegrationDeliveryCommand) { return new SqliteDeliveryJournal(this.db).loadDelivery(command); }
-  async claimDelivery(intent: IntegrationDeliveryIntent, first?: boolean) { return new SqliteDeliveryJournal(this.db).claimDelivery(intent, first); }
+  async claimDelivery(intent: IntegrationDeliveryIntent, first?: boolean | ReadonlySet<string>) { return new SqliteDeliveryJournal(this.db).claimDelivery(intent, first); }
   async finishDelivery(intent: IntegrationDeliveryIntent) { return new SqliteDeliveryJournal(this.db).finishDelivery(intent); }
   async findDelivery(scopeId: string, commandId: string) { return new SqliteDeliveryJournal(this.db).findDelivery(scopeId, commandId); }
   deliveredAttempts(scopeId: string, runId: string) { return new SqliteDeliveryJournal(this.db).deliveredAttempts(scopeId, runId); }
+  deliveredIntents(scopeId: string, runId: string) { return new SqliteDeliveryJournal(this.db).deliveredIntents(scopeId, runId); }
   async loadAdoption(scopeId: string, commandId: string) { return new SqliteAdoptionJournal(this.db).loadAdoption(scopeId, commandId); }
   async claimAdoption(intent: IntegrationAdoptionIntent, observed: AdoptionClaimObservation) { return new SqliteAdoptionJournal(this.db).claimAdoption(intent, observed); }
   async assertAdoptionFence(targetRef: string, observed: AdoptionClaimObservation) { return new SqliteAdoptionJournal(this.db).assertAdoptionFence(targetRef, observed); }

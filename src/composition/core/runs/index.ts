@@ -1,3 +1,4 @@
+export { monitorWorkMask } from './internal/result-view.js';
 export { readConfiguredRunBudget, classifyConfiguredRunSpending } from './internal/budget.js';
 export { listConfiguredRuns, inspectConfiguredExitReconciliation, inspectConfiguredRun, readConfiguredDeliveryRuns, inspectConfiguredRunAnswer, inspectConfiguredRunControl } from './internal/inspect.js';
 export { createConfiguredRun, createConfiguredDeliveryRun, withConfiguredRunAdmission } from './internal/create.js';

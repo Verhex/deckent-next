@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { workerRedactForRecord, workerSnapshotKnownSecrets } from '#adapters/core/native-connection/index.js';
 import { EMPTY_RECORD_STREAM, feedRecordStream, finishRecordStream, openMatch, previewRecordStream, RECORD_STREAM_LOOKBACK,
-  redactForDiagnostic, redactForRecord, redactJsonFields, hasDistributionAssignment, redactForDecision, recordTextField, snapshotKnownSecrets, terminalLineEnd, terminalSafeText } from '#platform/index.js';
+  redactWorkText, redactForDiagnostic, redactForRecord, redactJsonFields, hasDistributionAssignment, redactForDecision, recordTextField, snapshotKnownSecrets, terminalLineEnd, terminalSafeText } from '#platform/index.js';
 
 const VALUE = 'w12-Fictitious.Q7x8Y9z0', MULTILINE = 'w12-first-line\nsecond-line-012345';
 const known = snapshotKnownSecrets([{ name: 'W12', value: VALUE }, { name: 'MULTILINE', value: MULTILINE }]);
@@ -19,6 +19,14 @@ function stream(parts: string[], snapshot = known, prepare = (text: string) => t
   return committed + finishRecordStream(state, snapshot, prepare);
 }
 describe('bounded record stream boundary', () => {
+  it('covers invisible separators at original offsets while keeping unrelated Unicode intact', () => {
+    const controls = '\u200B\u200C\u200D\u2060\uFEFF\u202A\u202B\u202C\u202D\u202E\u2066\u2067\u2068\u2069';
+    const side = '👩‍💻 أهلاً بكم', split = VALUE.slice(0, 9) + controls + VALUE.slice(9), input = side + split + side;
+    expect(redactWorkText(input, known)).toBe(side + '[REDACTED]' + side);
+    expect(redactForDecision(input, known).text).toBe(side + '‹secret:W12›' + side);
+    expect(workerRedactForRecord(input, workerSnapshotKnownSecrets([{ name: 'W12', value: VALUE }]))).toBe(side + '‹secret:W12›' + side);
+    expect(stream([...input])).toBe(side + '‹secret:W12›' + side);
+  });
   it.each([VALUE, MULTILINE, VALUE.slice(0, 10)+'\n'+VALUE.slice(10), VALUE.slice(0, 5)+'\r\n'+VALUE.slice(5)])('masks every two-chunk split of %s before any irreversible write or live preview', value => {
     const text = `visible before ${value} visible after\n`;
     for (let cut = 0; cut <= text.length; cut++) expect(stream([text.slice(0, cut), text.slice(cut)])).toBe(redactForRecord(text, known));

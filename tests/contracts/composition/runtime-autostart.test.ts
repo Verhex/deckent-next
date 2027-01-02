@@ -31,6 +31,17 @@ async function fixture(terminal: Record<string, unknown> = {}, extra: Record<str
   return { project, data, options: { env: { HOME: home, USERPROFILE: home, XDG_CONFIG_HOME: join(home, '.config'), DECKENT_GLOBAL_HOME: join(home, 'global') } } };
 }
 
+it.skipIf(process.platform !== 'linux')('diagnoses an old project-root target on restart before launching the service', async () => {
+  const f = await fixture();
+  const execution = { git: { gitExecutable: 'git' }, workTargets: { schemaVersion: 1, targets: [{ id: 'work', kind: 'git', path: f.project, baseRef: 'refs/heads/work' }] } };
+  await writeFile(join(f.project, '.deckent/config.json'), JSON.stringify({ layout: { root: f.data }, execution }));
+  let launched = false;
+  const error = await restartConfiguredRuntimeService(f.project, f.options, async () => { launched = true; throw new Error(); }, fileURLToPath(import.meta.url)).catch(value => value);
+  expect(error).toMatchObject({ code: 'WORK_TARGET_IS_PROJECT' });
+  for (const locale of ['en', 'tr'] as const) expect(error.localize(locale).message).toContain('deckent config unset execution.workTargets');
+  expect(launched).toBe(false);
+});
+
 it.skipIf(process.platform !== 'linux')('[requires Linux local runtime socket] treats a fresh project without a state directory as no service, launches once and fails typed with the private log path when none becomes ready in time', async () => {
   const f = await fixture({ serviceStartTimeoutMs: 1_000 });
   const launches: Array<{ entry: string; cwd: string; logPath: string }> = [];

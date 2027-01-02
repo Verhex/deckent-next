@@ -1,5 +1,6 @@
+import { assertWorkGraph, workFields } from '#capabilities/core/work-text/index.js';
 import { persistedString, persistedInteger, exactModelIdSchema, MODEL_ROLE_LIMITS, brainPlanCommandSchema, runProposalSchema, validateTaskGraph, TaskGraphError, TASK_GRAPH_SCHEMA_VERSION, WORK_INPUT_ASSIGNED_SCHEMA_VERSION, identitySchema, encodeCommandProjection, type EvaluatorDefinition, type BrainPlanCommand, type WorkClassPolicy } from '#domain/index.js';
-import { toInputJsonSchema, ErrorRegistry, redactJsonFields, redactForRecord, sha256, type KnownSecretSnapshot } from '#platform/index.js';
+import { toInputJsonSchema, ErrorRegistry, finishRecordStream, projectJsonStrings, hasSecret, redactJsonFields, redactForRecord, sha256, type KnownSecretSnapshot } from '#platform/index.js';
 import { z } from 'zod';
 import { installedEvaluatorParameters } from '#capabilities/core/evaluation-evidence/index.js';
 import { brainContextLimitsSchema } from './internal/context.js';
@@ -123,16 +124,42 @@ export function brainWorkClassView(policy: WorkClassPolicy) {
     ...(policy.evidenceExtensions?.length ? { evidenceExtensions: policy.evidenceExtensions } : {}),
     ...(policy.proposalPermissions?.length ? { proposalPermissions: policy.proposalPermissions } : {}) };
 }
+/** Only validated work prose uses the work rules. Keep the record checks on all other bytes, including duplicate keys. */
+function unchangedBrainDraft(text: string, draft: BrainDraft, known: KnownSecretSnapshot | undefined,
+  project: (text: string) => string = part => redactForRecord(part, known)) {
+  if (known?.recordSpans(text).length) return false;
+  const allowed = new Set([...workFields(draft.graph)].map(item => item.text));
+  const rest = projectJsonStrings(text, (value, field, parent) => {
+    const work = parent === 'workInput' && ['task', 'title', 'acceptance'].includes(field)
+      || parent === 'paths' && field === 'paths' || parent === 'criterionDefinitions' && field === 'description';
+    return work && allowed.has(value) && !hasSecret(value, known, 'work') ? '' : value;
+  });
+  if (project(rest) !== rest) return false;
+  const other = JSON.parse(rest);
+  return JSON.stringify(other) === JSON.stringify(redactJson(other, known));
+}
+export function projectBrainDraftStream(text: string, known: KnownSecretSnapshot) {
+  const finish = (held: string) => finishRecordStream({ held, withheld: false }, known);
+  const checked = parseBrainDraft(text, known, { exact: true, requireCurrentGraph: true });
+  return unchangedBrainDraft(text, checked, known, finish) ? text : finish(text);
+}
 /** Each failure stage is explicit and contains no provider text or secret-bearing parse diagnostics. */
 /** `requireCurrentGraph` is for a NEW model reply only. Verifying a stored proposal's model contribution keeps reading every graph
  * version the contract accepts, so an upgrade never turns a pending, valid older proposal into a rejection (Astra 2524). */
-export function parseBrainDraft(text: string, known?: KnownSecretSnapshot, options: { readonly requireCurrentGraph?: boolean; readonly exact?: boolean } = {}): BrainDraft {
-  let input: unknown;
+export function parseBrainDraft(text: string, known?: KnownSecretSnapshot, options: { readonly requireCurrentGraph?: boolean; readonly exact?: boolean; readonly recordedDigest?: string } = {}): BrainDraft {
+  let decoded: unknown, input: unknown;
+  try { decoded = JSON.parse(options.exact ? text : unfence(text)); }
+  catch { throw ErrorRegistry.createError('BRAIN_OUTPUT_INVALID', { params: { stage: 'json' } }); }
+  const raw = brainDraftSchema.safeParse(decoded);
+  if (options.requireCurrentGraph && raw.success) assertWorkGraph(raw.data.graph, known);
   try {
-    const decoded: unknown = JSON.parse(options.exact ? text : unfence(text));
-    input = redactJson(decoded, known);
+    const body = options.exact ? text : unfence(text);
+    const unchanged = raw.success && unchangedBrainDraft(body, raw.data, known);
+    // Older contributions were hashed after record masking. Only the projection bound by the receipt can verify.
+    input = unchanged && (!options.recordedDigest || brainOutputDigest(raw.data) === options.recordedDigest)
+      ? decoded : redactJson(decoded, known);
     // A same-turn body is retained byte for byte: decoded strings AND property names must survive redaction unchanged.
-    if (options.exact && (redactForRecord(text, known) !== text || JSON.stringify(decoded) !== JSON.stringify(input))) throw new Error('REDACTION');
+    if (options.exact && !unchanged) throw new Error('REDACTION');
   } catch { throw ErrorRegistry.createError('BRAIN_OUTPUT_INVALID', { params: { stage: 'json' } }); }
   const parsed = brainDraftSchema.safeParse(input);
   if (!parsed.success) throw ErrorRegistry.createError('BRAIN_OUTPUT_INVALID', { params: { stage: 'schema' } });

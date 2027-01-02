@@ -1,3 +1,5 @@
+import { protectRunText } from './result-view.js';
+import { workTextProtection } from '#composition/core/secrets/index.js';
 import { bindWorkerRestart } from './restart.js';
 import { randomUUID } from 'node:crypto';
 import { SystemTrustedClock, type ConfigLoadOptions } from '#platform/index.js';
@@ -37,7 +39,7 @@ export async function reserveConfiguredRunTasks(projectRoot: string, input: RunR
         bindWorkerRestart(store, { ...context, document: await source.load() }, await openLocalIntegrityAuthority(layout, config.approvals.keyFile));
         return application.reserve(command);
       }) : await application.reserve(command);
-      return Object.freeze({ schemaVersion: 1 as const, layout, reservation });
+      return Object.freeze({ schemaVersion: 1 as const, layout, reservation: Object.freeze({ ...reservation, run: protectRunText(reservation.run, await workTextProtection(context, options)) }) });
     } finally { approvalJournal?.close(); store.close(); }
   } catch (error) { throw queryFailure(error); }
 }

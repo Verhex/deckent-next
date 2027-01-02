@@ -2,13 +2,13 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { initializeNativeCodingRegistry, configureNativeCodingTemplate } from '#composition/core/native-coding/index.js';
+import { addNativeCodingProfile, initializeNativeCodingRegistry, configureNativeCodingTemplate } from '#composition/core/native-coding/index.js';
 import { configureNativeTemplate, initializeNativeRegistry, type NativeTemplatePorts } from '#engine/index.js';
 import { ErrorRegistry } from '#platform/index.js';
 import { applyPolicyTemplateInstallation } from '#composition/core/installation/index.js';
 import { NATIVE_NODE_DEPENDENCY_LAYOUT } from '#domain/index.js';
 import { reviewSealedWorkerTree } from '#adapters/core/worker-tree-gate/index.js';
-import { withMcpPrincipal } from '#adapters/index.js';
+import { createNativeCodingTemplate, withMcpPrincipal } from '#adapters/index.js';
 import { clearConfigCache, EMPTY_KNOWN_SECRETS } from '#platform/index.js';
 import { main } from '#surfaces/core/cli/index.js';
 import { personEnv } from '../support/person-env.js';
@@ -35,6 +35,109 @@ async function setup() {
 }
 const refusal = (promise: Promise<unknown>) => promise.then(() => null, (error: { code?: string; params?: Record<string, unknown> }) => error);
 const witness = (value: boolean) => ({ attest: async () => value });
+
+describe.skipIf(process.platform === 'win32')('Docker template selection and version checks', () => {
+  async function installed(provider: 'codex' | 'claude', local = true, localFirst = false) {
+    const f = await setup(), { executable, ...limits } = docker; void executable;
+    const profile = createNativeCodingTemplate(localFirst ? undefined : limits, { provider, cliVersion: provider === 'codex' ? '0.163.0' : '2.1.0',
+      discovery: { schemaVersion: 1, mode: 'disabled' }, permissionMode: 'unattended' }, local ? {
+      schemaVersion: 1, connectionId: 'aabbccdd-1234-4123-8123-123456789abc', profileDigest: 'b'.repeat(64), resourceKey: 'fixture',
+      protocolFamily: provider === 'codex' ? 'codex-jsonl' : 'claude-code-stream-json', definition: { schemaVersion: 1,
+        executable: '/fixture/cli', configDir: '/fixture/login', stateDir: '/fixture/state', ownerUid: 1000, minCliVersion: '0.163.0', delegatedUse: null },
+    } : undefined);
+    const config = JSON.parse(await readFile(f.path, 'utf8'));
+    config.admission = { poolId: 'p', executionSlots: 1, inFlightSlots: 1, ordering: 'input-order', registry: {
+      schemaVersion: 1, revision: 'prior', profiles: [profile], kinds: [{ kind: 'coding', profile: { id: profile.id, version: 1 } }],
+      evaluators: [{ id: 'process-exit', version: 1, implementation: { id: 'process-exit', version: 1 } }] } };
+    await writeFile(f.path, JSON.stringify(config)); clearConfigCache();
+    const probe = vi.fn(async () => 'codex-cli 0.163.0');
+    const template = (apply: boolean, digest?: string) => configureNativeCodingTemplate(f.root, { provider, kind: 'coding', detach: true, apply, digest }, f.options, { witness: witness(true), detect: probe });
+    return { ...f, probe, template };
+  }
+  it('coding template --docker measures the selected Codex image when leaving a connected worker', async () => {
+    const f = await installed('codex');
+    let output = '';
+    expect(await main(['coding','template','--provider','codex','--docker','--kind','coding','--preview','--lang','en'], {
+      root: f.root, env: f.options.env, stdout: { write: (s: string) => { output += s; } },
+      configureCodingTemplate: (root, input, options) => configureNativeCodingTemplate(root, input, options, { detect: f.probe }) })).toBe(0);
+    expect(output).toContain('codex-cli 0.163.0');
+    expect(f.probe).toHaveBeenCalledWith('codex', expect.objectContaining({ imageId: docker.imageId }));
+    const preview = await f.template(false);
+    f.probe.mockResolvedValueOnce('codex-cli 0.164.0');
+    await expect(f.template(true, preview.digest)).rejects.toMatchObject({ code: 'CONFIG_CONCURRENT_REVISION_HOLD' });
+    const applied = await f.template(true, preview.digest);
+    expect(applied.profile.parameters).not.toHaveProperty('worker');
+    expect(applied.profile.parameters).toMatchObject({ invocation: { cliVersion: 'codex-cli 0.163.0', discovery: { mode: 'disabled' } } });
+  });
+  it('switches the bound image-less worker only to the configured image and checks the measured version again at apply', async () => {
+    const f = await installed('codex', true, true), before = await readFile(f.path, 'utf8');
+    f.probe.mockResolvedValue('codex-cli 0.171.0');
+    const preview = await f.template(false);
+    expect(f.probe).toHaveBeenCalledWith('codex', expect.objectContaining({ imageId: docker.imageId }));
+    expect(preview.profile.parameters).toMatchObject({ docker: { imageId: docker.imageId }, invocation: { cliVersion: 'codex-cli 0.171.0', discovery: { mode: 'disabled' } } });
+    f.probe.mockResolvedValueOnce('codex-cli 0.171.1');
+    await expect(f.template(true, preview.digest)).rejects.toMatchObject({ code: 'CONFIG_CONCURRENT_REVISION_HOLD' });
+    expect(await readFile(f.path, 'utf8')).toBe(before);
+    expect((await f.template(true, preview.digest)).status).toBe('applied');
+    expect((await f.template(false)).status).toBe('unchanged');
+  });
+  it('a different kind cannot select its own image for a connected worker on the terminal', async () => {
+    const f = await installed('codex', true, true), config = JSON.parse(await readFile(f.path, 'utf8'));
+    const { executable, ...limits } = docker; void executable;
+    const other = createNativeCodingTemplate({ ...limits, imageId: 'sha256:' + 'b'.repeat(64) }, { provider: 'codex', cliVersion: 'other 0.174.0', permissionMode: 'unattended' });
+    config.admission.registry.profiles.push(other);
+    config.admission.registry.kinds.push({ kind: 'other', profile: { id: other.id, version: other.version } });
+    await writeFile(f.path, JSON.stringify(config)); clearConfigCache();
+    const write = () => true;
+    expect(await main(['coding', 'template', '--provider', 'codex', '--docker', '--kind', 'coding', '--preview'], {
+      root: f.root, env: { ...f.options.env, TERM: 'xterm-256color' }, stdin: { isTTY: true }, stdout: { isTTY: true, write }, stderr: { write },
+      configureCodingTemplate: (root, input, options) => configureNativeCodingTemplate(root, input, options, { detect: f.probe }) })).toBe(0);
+    expect(f.probe).toHaveBeenCalledWith('codex', expect.objectContaining({ imageId: docker.imageId }));
+  });
+  it.each(['unset', 'unavailable', 'unmeasurable'])('coding template --docker gives the image repair command when %s', async reason => {
+    const f = await installed('codex', true, true);
+    if (reason === 'unset') {
+      const config = JSON.parse(await readFile(f.path, 'utf8'));
+      delete config.execution.docker;
+      await writeFile(f.path, JSON.stringify(config)); clearConfigCache();
+    }
+    const before = await readFile(f.path, 'utf8');
+    // The image can change while a card is open. Only the failed probe knows which image it checked.
+    f.probe.mockRejectedValue(ErrorRegistry.createError('INITIAL_REGISTRY_CLI_UNAVAILABLE', {
+      params: { reason: reason === 'unavailable' ? 'image' : 'version', imageId: 'sha256:' + 'c'.repeat(64) } }));
+    for (const lang of ['en', 'tr']) {
+      let output = '';
+      const write = (chunk: string) => { output += chunk; };
+      expect(await main(['coding', 'template', '--provider', 'codex', '--docker', '--kind', 'coding', '--preview', '--lang', lang], {
+        root: f.root, env: f.options.env, stdout: { write }, stderr: { write },
+        configureCodingTemplate: (root, input, options) => configureNativeCodingTemplate(root, input, options, { detect: f.probe }) })).toBe(78);
+      expect(output).toContain('deckent config set execution.docker');
+      expect(output).not.toContain('/setup');
+      if (reason !== 'unset') {
+        expect(output).toContain(reason === 'unavailable' ? (lang === 'en' ? 'verify' : 'doğrulanamadı') : (lang === 'en' ? 'measure' : 'ölçülemedi'));
+        expect(output).toContain('cccccccccccc');
+      }
+    }
+    expect(f.probe).toHaveBeenCalledTimes(reason === 'unset' ? 0 : 2);
+    expect(await readFile(f.path, 'utf8')).toBe(before);
+  });
+  it('repairs the short Docker pin on explicit rebind and leaves an exact repeat unchanged', async () => {
+    const f = await installed('codex', false), preview = await f.template(false);
+    expect(preview.status).toBe('preview');
+    expect((await f.template(true, preview.digest)).status).toBe('applied');
+    expect((await f.template(false)).status).toBe('unchanged');
+  });
+  it('adding another kind on a connected image cannot copy the local CLI version', async () => {
+    const f = await installed('codex');
+    const preview = await addNativeCodingProfile(f.root, { provider: 'codex', kind: 'second', image: docker.imageId, apply: false }, f.options, { detect: f.probe });
+    expect(preview.profile.parameters).toMatchObject({ invocation: { cliVersion: 'codex-cli 0.163.0' } });
+  });
+  it.each([false, true])('keeps Claude Docker closed before a probe or a write and names the connection command (local first %s)', async localFirst => {
+    const f = await installed('claude', true, localFirst), before = await readFile(f.path, 'utf8');
+    await expect(f.template(true)).rejects.toMatchObject({ code: 'NATIVE_DOCKER_SUBSCRIPTION_UNAVAILABLE', message: expect.stringContaining('--connection') });
+    expect(f.probe).not.toHaveBeenCalled(); expect(await readFile(f.path, 'utf8')).toBe(before);
+  });
+});
 
 describe.skipIf(process.platform === 'win32')('native registry and template writes of `admission` need the person terminal witness', () => {
   it('init registry --apply: refused without the witness and for the MCP actor, nothing written; the witnessed person applies it', async () => {

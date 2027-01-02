@@ -101,7 +101,7 @@ export function approveConfiguredVerificationInput(root: string, options: Config
   initial?: Parameters<typeof approveVerificationInput>[3]) {
   return approveVerificationInput(ports(root, options, { witness: personWitness(root, options) }), locale, confirm, initial);
 }
-export async function configureNativeCodingTemplate(root: string, input: unknown, options: ConfigLoadOptions = {}, dependencies: Omit<Dependencies, 'detect'> = {}) {
+export async function configureNativeCodingTemplate(root: string, input: unknown, options: ConfigLoadOptions = {}, dependencies: Dependencies = {}) {
   options = await globalConfigOptions(options);
   const result = await configureNativeTemplate(input, ports(root, options, dependencies)).catch((error: unknown) => {
     throw isCodedError(error, 'CODING_TEMPLATE_TOOLCHAIN_REQUIRED') && prohibited(input) ? ErrorRegistry.createError('NATIVE_DOCKER_SUBSCRIPTION_UNAVAILABLE') : error; });

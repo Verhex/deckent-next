@@ -1,4 +1,5 @@
 import { RunApplication, RunCancellationCoordinator, PolicyAuthorizationError } from '#engine/index.js';
+import { snapshotKnownSecrets } from '#platform/index.js';
 import { admitRunAttempts } from '../support/admission.js';
 import { DatabaseSync } from 'node:sqlite';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -45,6 +46,40 @@ it.skipIf(!imageId)('returns durable terminal after real Docker release without 
     denied = true; await expect(restarted.execute(f.request)).rejects.toThrow('DENIED');
     expect(authorizations).toBe(4);
   } finally { await supervisor.release(f.request); }
+});
+it('masks model text before retaining the worker report without rewriting other evidence', async () => {
+  const f = await fixture(), key = 'glpat-' + 'R7'.repeat(10);
+  const stdout = JSON.stringify({ schemaVersion: 1, kind: 'native-worker-report', status: 'reported', report: { schemaVersion: 1,
+    summary: 'done', changedFiles: [], checks: [], openIssues: [], exit: { schemaVersion: 1, kind: 'needs-input', question: 'Use ' + key + '?' },
+    handoff: { summary: 'See ' + key, openQuestions: [], artifacts: [] }, sharedNotes: ['Avoid ' + key] } });
+  const supervisor: ExecutionSupervisor & { captureProfile(): Promise<typeof custodyProfile> } = {
+    async captureProfile() { return custodyProfile; }, async execute() {
+      return { handle: 'test', result: { kind: 'exited', exitCode: 0 }, stdout, stderr: '', interrupted: false, outputCompleteness: 'complete' };
+    },
+    async cancel() { throw new Error(); }, async recoverOutput() { throw new Error(); }, async observe() { throw new Error(); }, async release() {},
+  };
+  const app = new DispatchApplication(f.store, supervisor, verifier, { async authorize() {} }, 'p', f.artifacts);
+  const result = await app.execute(f.request);
+  const bytes = await f.artifacts.read('s', result.record.output!);
+  expect(Buffer.from(bytes).includes(key)).toBe(false);
+  expect(JSON.parse(Buffer.from(bytes).toString()).stdout).toBe(stdout.replaceAll(key, '[REDACTED]'));
+});
+it('masks a recovered standalone revision before retaining partial evidence and replaying it', async () => {
+  const f = await fixture(), claim = { request: f.request, owner: 'lost' }, secret = 'configured-review-value';
+  const stdout = JSON.stringify({ verdict: 'revise', outputDigest: 'a'.repeat(64), reason: 'Check token === null for ' + secret });
+  await f.store.claimDispatch(dispatchAdmission(claim)); await grantTestLaunch(f.store, claim);
+  const supervisor: ExecutionSupervisor & { captureProfile(): Promise<typeof custodyProfile> } = {
+    async captureProfile() { return custodyProfile; }, async execute() { throw new Error(); }, async cancel() { throw new Error(); },
+    async observe() { return { handle: 'test', result: { kind: 'exited', exitCode: 0 } }; },
+    async recoverOutput() { return { stdout, stderr: '', completeness: 'partial' }; }, async release() { throw new Error(); },
+  };
+  const app = new DispatchApplication(f.store, supervisor, verifier, { async authorize() {} }, 'recovery', f.artifacts,
+    Date.now, undefined, snapshotKnownSecrets([{ name: 'CONFIG', value: secret }]));
+  await app.reconcile(f.request);
+  const record = await app.recoverOutput(f.request), bytes = Buffer.from(await f.artifacts.read('s', record.output!));
+  expect(bytes.includes(secret)).toBe(false);
+  expect(JSON.parse(bytes.toString())).toMatchObject({ stdout: stdout.replace(secret, '[REDACTED]'), completeness: 'partial' });
+  expect(await app.recoverOutput(f.request)).toEqual(record);
 });
 it('never retries an unknown launch and refuses release without terminal evidence', async () => {
   const f = await fixture(); let calls = 0;

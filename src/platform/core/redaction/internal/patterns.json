@@ -7,14 +7,38 @@
   "patterns": [
     {
       "id": "provider-token",
+      "locale": "sk-[A-Z]{2}(?![\\w-])",
+      "work": "(?:\\b|(?<=\\\\[nrt]))(?:sk-(?:ant-)?[\\w-]{32,}|ghs_[A-Za-z0-9]+_eyJ[\\w-]+\\.[\\w-]+\\.[\\w-]+|gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{82,}|AKIA(?!IOSFODNN7EXAMPLE)[A-Z0-9]{16}|xox[abp]-[A-Za-z0-9_-]{20,}|npm_[A-Za-z0-9]{36,}|AIza[A-Za-z0-9_-]{35})(?!\\w)",
       "gate": true,
-      "source": "\\b(?:sk-(?:ant-)?[\\w-]+|gh[pousr]_[\\w]+|github_pat_[\\w]+|AKIA[A-Z0-9]{16}|xox[abp]-[A-Za-z0-9_-]{8,}|npm_[A-Za-z0-9]+|AIza[A-Za-z0-9_-]+)\\b",
+      "source": "\\b(?:sk-(?:ant-)?[\\w-]+|ghs_[A-Za-z0-9]+_eyJ[\\w-]+\\.[\\w-]+\\.[\\w-]+|gh[pousr]_[\\w]+|github_pat_[\\w]+|AKIA[A-Z0-9]{16}|xox[abp]-[A-Za-z0-9_-]{8,}|npm_[A-Za-z0-9]+|AIza[A-Za-z0-9_-]+)\\b",
       "flags": "g",
       "replacement": "[REDACTED]",
-      "streamPreviewSource": "\\b(?:sk-(?:ant-)?[\\w-]*|gh[pousr]_\\w*|github_pat_\\w*|AKIA[A-Z0-9]*|xox[abp]-[A-Za-z0-9_-]*|npm_[A-Za-z0-9]*|AIza[A-Za-z0-9_-]*)$"
+      "streamPreviewSource": "\\b(?:sk-(?:ant-)?[\\w-]*|ghs_[A-Za-z0-9]+_eyJ[\\w.-]*|gh[pousr]_\\w*|github_pat_\\w*|AKIA[A-Z0-9]*|xox[abp]-[A-Za-z0-9_-]*|npm_[A-Za-z0-9]*|AIza[A-Za-z0-9_-]*)$"
+    },
+    {
+      "id": "provider-access-token",
+      "work": true,
+      "gate": true,
+      "source": "(?:(?<![\\w-])|(?<=\\\\[nrt]))(?:hf_[A-Za-z0-9]{34}|glsa_[A-Za-z0-9]{32}_[0-9a-f]{8}|glc_eyJvIjoi[A-Za-z0-9+/]{80,220}={0,2}(?![+/=])|GR1348941[\\w-]{20}|t[1-3]_(?![a-z0-9_-]{20}|[A-Z0-9_-]{20}|(?:[a-z]{2,19}[_-]?)?(?:[A-Z][a-z]{2,19}[_-]?){1,7}(?![\\w-]))[1-9a-km-zA-HJ-NP-Z_-]{20}|(?:[A-Za-z0-9]{1,20}-)?(?:(?:gl(?:dt|rtr?|agent|wt)-[\\w-]{27,300}|gl(?:rct|hcat)-[\\w-]{23,300})\\.[0-9a-z]{2}\\.[0-9a-z]{9}|glft-[0-9a-f]{64}-[0-9]{1,20}|gl(?:cbt|jsrt|sat|iamat)-eyJ[\\w-]{10,1000}\\.eyJ[\\w-]{10,1000}\\.[\\w-]{20,1000}|gliam(?:rt|ac)-[\\w-]{43}\\.[\\w-]{43}|glptt-[\\w-]{40}|(?:gl(?:dt|ptt|rct|ffct|soat|ft)-|glrtr?-(?:t[1-3]_)?(?![a-z0-9_-]{20}|[A-Z0-9_-]{20}|(?:[a-z]{2,19}[_-]?)?(?:[A-Z][a-z]{2,19}[_-]?){1,7}(?![\\w-])))[\\w-]{20}|glcbt-[A-Za-z0-9]{1,5}_[\\w-]{20}|gloas-[\\w-]{64}|glagent-[\\w-]{50}|glimt-[0-9a-z]{20,25}))(?!\\w)",
+      "flags": "g",
+      "replacement": "[REDACTED]",
+      "streamPreviewSource": "(?:(?<![\\w-])|(?<=\\\\[nrt]))(?:hf_[A-Za-z0-9]{1,33}|glsa_[A-Za-z0-9]{0,32}(?:_[0-9a-f]{0,7})?|glc_[A-Za-z0-9+/]{1,228}={0,2}|GR1348941[\\w-]{1,19}|t[1-3]_[1-9a-km-zA-HJ-NP-Z_-]{1,19}|(?:[A-Za-z0-9]{1,20}-)?gl(?:dt|rtr?|agent|wt|rct|hcat|ptt|ffct|soat|ft|oas|imt|iamrt|iamac|cbt|jsrt|sat|iamat)-[\\w-]{1,1003}(?:\\.[\\w-]{0,1003}){0,2})$",
+      "liveOnly": true
+    },
+    {
+      "id": "gitlab-access-token",
+      "work": true,
+      "gate": false,
+      "note": "The broader gitlab-token gate already covers these values. Keep its finding id and report it once.",
+      "source": "(?:(?<![\\w-])|(?<=\\\\[nrt]))(?:[A-Za-z0-9](?!(?<=\\\\[nrt])[A-Za-z0-9])[\\w-]{0,19}[-_])?(?!(?<=_)glpat-(?:[a-z_-]{20}|[A-Z_-]{20})(?!\\w))glpat-(?:[\\w-]{27,300}\\.(?:[0-9a-z]{2}\\.)?[0-9a-z]{9}|[\\w-]{20})(?!\\w)",
+      "flags": "g",
+      "replacement": "[REDACTED]",
+      "streamPreviewSource": "(?:(?<![\\w-])|(?<=\\\\[nrt]))(?:[A-Za-z0-9](?!(?<=\\\\[nrt])[A-Za-z0-9])[\\w-]{0,19}[-_])?glpat-[\\w-]{1,300}(?:\\.[0-9a-z]{0,9}(?:\\.[0-9a-z]{0,8})?)?$",
+      "liveOnly": true
     },
     {
       "id": "bearer-token",
+      "work": true,
       "gate": true,
       "source": "(Bearer\\s+)[A-Za-z0-9._~+/=-]{16,}",
       "recordSource": "(Bearer\\s+)\\S+",
@@ -24,6 +48,7 @@
     },
     {
       "id": "url-userinfo",
+      "work": "(\\b[a-z][a-z0-9+.-]{0,31}://[^\\s/@:|\\x60\\x22<>?#]+:)(?!(?:password|passwd|change[_-]?(?:me|it)|example|dummy|placeholder|your[_-]?password(?:[_-]?here)?|secret|redacted|\\[REDACTED\\]|x{3,}|\\*+|\\$\\{[\\w.-]+\\}|\\$[a-z_]\\w*)@)[^\\s/@|\\x60\\x22<>?#]+(@)",
       "gate": true,
       "source": "(\\b[a-z][a-z0-9+.-]{0,31}://[^\\s/@:|\\x60\\x22<>?#]+:)[^\\s/@|\\x60\\x22<>?#]+(@)",
       "flags": "gi",
@@ -32,6 +57,7 @@
     },
     {
       "id": "key-value",
+      "work": false,
       "gate": false,
       "source": "((?<![\\w-])(?:[\\w-]*(?:password|passwd|token|secret|api[_-]?key|private[_-]?key)|authorization|cookie)\\s*=\\s*)[^\\s;|&$()\\x60\\x27\\x22<>]+",
       "flags": "gi",
@@ -40,8 +66,10 @@
     },
     {
       "id": "jwt",
+      "work": true,
       "gate": true,
-      "source": "((?<![\\w-])(?:(?!\\beyJ)[\\w-])*)\\beyJ[\\w-]+\\.[\\w-]+\\.[\\w-]+\\b",
+      "note": "Check for both dots before walking the prefix. Long base64 images otherwise exhaust the regex stack.",
+      "source": "((?<![\\w-])(?=[\\w-]*\\.[\\w-]+\\.)(?:(?!\\beyJ)[\\w-])*)\\beyJ[\\w-]+\\.[\\w-]+\\.[\\w-]+\\b",
       "flags": "g",
       "replacement": "$1[REDACTED]",
       "streamPreviewSource": "((?<![\\w-])(?:(?!\\beyJ)[\\w-])*)\\beyJ[\\w-]*(?:\\.[\\w-]*){0,2}$"
@@ -119,42 +147,50 @@
   "gatePatterns": [
     {
       "id": "private-key-block",
+      "work": "-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----(?=([ \\t]*(?:(?:\\r?\\n|\\\\r\\\\n|\\\\n)[ \\t]*)?(?:(?:Proc-Type|DEK-Info|Version|Comment|Hash):[^\\r\\n\\\\]*(?:\\r?\\n|\\\\r\\\\n|\\\\n)[ \\t]*)*(?:\\r?\\n|\\\\r\\\\n|\\\\n)?[A-Za-z0-9+/]{16,}))",
       "source": "-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----",
       "distributionSource": "-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----[ \\t\\r\\n]+(?:[A-Za-z0-9-]+:[^\\r\\n]*[\\r\\n]+)*(?:[A-Za-z0-9+/][ \\t\\r\\n]*){32}",
       "flags": ""
     },
     {
       "id": "gitlab-token",
-      "source": "\\bglpat-[A-Za-z0-9_-]{20,}",
+      "work": false,
+      "source": "(?:\\b|(?<=_|\\\\[nrt]))(?!(?<=_)glpat-(?:[a-z_-]{20}|[A-Z_-]{20})(?!\\w))glpat-[\\w-]{20,}",
       "flags": ""
     },
     {
       "id": "aws-temporary-key",
+      "work": true,
       "source": "\\bASIA[A-Z0-9]{16}\\b",
       "flags": ""
     },
     {
       "id": "aws-secret-key",
+      "work": true,
       "source": "aws_?secret_?access_?key[\"']?\\s*[:=]\\s*[\"']?[A-Za-z0-9/+=]{40}(?![A-Za-z0-9/+=])",
       "flags": "i"
     },
     {
       "id": "stripe-key",
+      "work": true,
       "source": "\\b(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{16,}",
       "flags": ""
     },
     {
       "id": "slack-token",
+      "work": "\\b(?:xox[a-z]|xapp)-[A-Za-z0-9-]{20,}",
       "source": "\\b(?:xox[a-z]|xapp)-[A-Za-z0-9-]{8,}",
       "flags": ""
     },
     {
       "id": "pypi-token",
+      "work": true,
       "source": "\\bpypi-[A-Za-z0-9_-]{50,}",
       "flags": ""
     },
     {
       "id": "azure-account-key",
+      "work": true,
       "source": "\\b(?:AccountKey|SharedAccessKey)=[A-Za-z0-9+/]{20,}={0,2}",
       "flags": "i"
     }

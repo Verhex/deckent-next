@@ -1,3 +1,4 @@
+import { knownSecretValues } from '#platform/index.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdtemp, mkdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -23,9 +24,9 @@ const bytes = (value: unknown) => new TextEncoder().encode(JSON.stringify(value)
 const receipt = (value: Uint8Array) => ({ schemaVersion: 1 as const, scopeId: 's', digest: createHash('sha256').update(value).digest('hex'), byteLength: value.byteLength });
 function fixture() {
   const identity = { scopeId: 's', runId: randomUUID(), taskId: 'task', attemptId: randomUUID(), layoutRevision: 'layout', generation: 1 };
-  const output = (summary = 'Done') => bytes({ schemaVersion: 1, identity, completeness: 'complete', stderr: '',
+  const output = (summary = 'Done', extra = {}) => bytes({ schemaVersion: 1, identity, completeness: 'complete', stderr: '',
     stdout: JSON.stringify({ schemaVersion: 1, kind: 'native-worker-report', status: 'reported',
-      report: { schemaVersion: 1, summary, changedFiles: ['file.ts'], checks: [{ command: 'test', outcome: 'passed' }], openIssues: [] } }) });
+      report: { schemaVersion: 1, summary, ...extra, changedFiles: ['file.ts'], checks: [{ command: 'test', outcome: 'passed' }], openIssues: [] } }) });
   const initial = output();
   const files: Files = { identity, output: receipt(initial), events: null, patch: null, workspace: null, failed: false, open: false, finished: true, sealed: true };
   const read = vi.fn(async () => initial);
@@ -33,6 +34,19 @@ function fixture() {
 }
 
 describe('monitor worker artifact cache', () => {
+  it('masks joined model text under current secrets even when the sealed report is cached', async () => {
+    const f = fixture(), reason = 'Check sample\u001b[31mvalue', outputDigest = 'a'.repeat(64);
+    const bytes = f.output('Check sample\u0007value', { review: { verdict: 'revise', outputDigest, reason },
+      sharedNotes: [reason], handoff: { summary: reason, artifacts: [], openQuestions: [reason] } });
+    const files = { ...f.files, output: receipt(bytes) };
+    f.read.mockResolvedValue(bytes);
+    await readMonitorWorkerContent(f.artifacts, files);
+    const hit = await readMonitorWorkerContent(f.artifacts, files, '', 'en', knownSecretValues(['samplevalue']));
+    const masked = 'Check [REDACTED]';
+    expect(hit.finalReport).toMatchObject({ status: 'reported', report: { summary: masked, review: { outputDigest, reason: masked },
+      sharedNotes: [masked], handoff: { summary: masked, openQuestions: [masked] } } });
+    expect(f.read).toHaveBeenCalledTimes(1);
+  });
   it('reads and parses a finished sealed final report once and keeps returned results independent', async () => {
     const f = fixture(), first = await readMonitorWorkerContent(f.artifacts, f.files);
     expect(first.finalReport).toMatchObject({ status: 'reported', report: { summary: 'Done' } });

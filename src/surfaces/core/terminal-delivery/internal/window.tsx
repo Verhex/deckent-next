@@ -3,19 +3,17 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { randomUUID } from 'node:crypto';
 import type { SensitiveCard, AskedDelivery, CarriedRefusals, EffectAnswer, PartAhead, DeliverySummary, EffectConfirmationView, RunView, TargetBatchExecution, TargetQueueView, QueueConsent } from '#engine/index.js';
 import { shortId, t, type KnownSecretSnapshot } from '#platform/index.js';
-import { fillTemplate, humanRecordText, span, type SpanStyle } from '#surfaces/core/terminal-render/index.js';
+import { fillTemplate, humanRecordText, projectWorkTitle, span, type SpanStyle } from '#surfaces/core/terminal-render/index.js';
 import { decisionKey } from '#surfaces/core/terminal-kit/index.js';
 import { countdownClock } from '#surfaces/core/terminal-approval/index.js';
 import { Window, WindowOpeningContext, type WindowLine } from '#surfaces/core/terminal-window/index.js';
 import { taskTitle, adoptedTargetKeys, askedCard, deliveryTargetKey, type DeliveryCard, recordedDelivery, recoveryTargets, awaitingDeliveryTargets, consumeDeliveryConsent, submitDelivery, leftTicket, deliveredTargets, ticketOf, type AdoptionOutcome, type DeliveryAnswer, type DeliveryConsent, type DeliveryOutcome, type DeliveryPreview,
   type DeliveryTarget, type QueueRequest, type TerminalDeliveryPort, type VerificationCandidate } from '#surfaces/core/delivery-port/index.js';
 import WINDOW from './window.json' with { type: 'json' };
-
 /** Catalog words of the delivery window (terminal.delivery.*); `next` maps a typed error code to its next-step sentence. */
 /** A5 #12: one changed file is singular ("1 file changed"). */
 const changeSummary = (labels: Readonly<{ summary: string; summaryOne?: string }>, view: Readonly<{ files: readonly unknown[]; added: number; removed: number }>) =>
   fillTemplate(view.files.length === 1 && labels.summaryOne ? labels.summaryOne : labels.summary, { count: view.files.length, added: view.added, removed: view.removed });
-
 export interface DeliveryWindowLabels {
   readonly locale: import('#platform/index.js').Locale; readonly allowHint: string; readonly allowNext: string;
   readonly permissionHints?: string; readonly permissionCard?: (path: string, before: string, after: string, command: string) => CliCardRequest;
@@ -181,7 +179,7 @@ interface DeliveryWindowsInput {
   /** This session's admitted Runs as last observed; only these open a window by themselves. */
   readonly runs: readonly RunView[];
   readonly ledger: Readonly<{ scopeId: string; inspectRun(runId: string): Promise<RunView | null> }> | undefined;
-  readonly summary: (text: string, level?: 'info' | 'warning' | 'error') => void; readonly errorText: (error: unknown) => string;
+  readonly summary: (text: string, level?: 'info' | 'warning' | 'error', title?: string) => void; readonly errorText: (error: unknown) => string;
   readonly position: string; readonly known?: KnownSecretSnapshot | undefined;
   /** Bounded wait for a fresh `y` on the port's exact card (the session approval time); silence is no answer and records none. */
   readonly confirmTimeoutMs: number;
@@ -763,8 +761,9 @@ export function useDeliveryWindows(input: DeliveryWindowsInput) {
     else if (!preview.workingTree && (preview.adoptionTargets.length || preview.permissionTarget)) current.assertAvailable().then(() => { if (isOpen()) { showQuestion(entry, { kind: 'delivered' }); changed(); } else reconcile(entry); },
       error => { if (isOpen()) { entry.settled = true; fail(entry, error); } else reconcile(entry); });
     else { entry.stage = { kind: 'done' }; entry.settled = true; }
-    latest.current.summary(fillTemplate(preview.workingTree ? words.summaryWritten : words.summaryDelivered, { title: humanRecordText(entry.target.title, latest.current.known), commit: outcome.commit.slice(0, 12), ref: outcome.ref,
-      command: outcome.commandId }) + (outcome.setAside?.length ? `\n${fillTemplate(words.setAside, { files: outcome.setAside.join(', ') })}` : ''));
+    const title = projectWorkTitle(entry.target.title, latest.current.known).label;
+    latest.current.summary(fillTemplate(preview.workingTree ? words.summaryWritten : words.summaryDelivered, { title, commit: outcome.commit.slice(0, 12), ref: outcome.ref,
+      command: outcome.commandId }) + (outcome.setAside?.length ? `\n${fillTemplate(words.setAside, { files: outcome.setAside.join(', ') })}` : ''), 'info', title);
     changed();
   }, [changed, fail, reconcile]);
   const recover = async (entry: Entry, drop = false) => {
@@ -778,9 +777,9 @@ export function useDeliveryWindows(input: DeliveryWindowsInput) {
         settleDelivery(entry, { adoptionTargets: [], ...(outcome.application === 'working-tree' ? { workingTree: true } : {}) }, outcome, isOpen);
         return;
       }
-      if (outcome.state === 'unpublished') {
+      if (outcome.state === 'unpublished' || outcome.state === 'remaining') {
         if (!isOpen() || latest.current.port !== port) return;
-        if (drop) {
+        if (drop || outcome.state === 'remaining') {
           const { recovery: retry, ...target } = entry.target;
           if (retry !== request) return;
           entry.target = { ...target, retry, candidateCommandId: outcome.candidateCommandId };
@@ -1140,8 +1139,8 @@ export function useDeliveryWindows(input: DeliveryWindowsInput) {
     && ['ready', 'loading', 'queue', 'expired', 'failed', 'done'].includes(visible.stage.kind);
   const element = visible && labels ? <WindowOpeningContext.Provider value={visible.opening === 'deferred' ? 'background' : visible.opening}>
     {/* DW round 6: a held result's title says what its hold proves (its outcome is not known yet), with the task's own title. */}
-    <Window onUnseenDismiss={() => close(visible)} letterKeys={visible.diffScroll == null ? 'ynprdx' : ''} onFocusChange={value => { focused.current = value; }} key={`${visible.target.key}:${visible.mounts}`} title={[span(fillTemplate(labels.title, { title: humanRecordText(visible.uncertain && !visible.heldRead?.known
-      ? fillTemplate(labels.heldTitle, { title: visible.target.title }) : visible.target.title, input.known) }))]}
+    <Window onUnseenDismiss={() => close(visible)} letterKeys={visible.diffScroll == null ? 'ynprdx' : ''} onFocusChange={value => { focused.current = value; }} key={`${visible.target.key}:${visible.mounts}`} title={[span(fillTemplate(labels.title, { title: projectWorkTitle(visible.uncertain && !visible.heldRead?.known
+      ? fillTemplate(labels.heldTitle, { title: visible.target.title }) : visible.target.title, input.known).label }))]}
       body={deliveryLines(visible, labels, input.known, Boolean(port?.queue)).map((row, index) => index === 0 && ticking ? { ...row, onDrawn: ticking.start } : row)} hints={withDismiss(visible, labels, hintsOf(visible, labels, Boolean(port?.queue)), Boolean(port?.dismiss))} position={input.position}
       // B5 F10: once the card's own pane is the delivery result (stage `done`), it is read-only: input stays in the composer, Ctrl+O reads it.
       yesNoAvailable={!visible.settingAside && (question?.kind !== 'queue' || visible.queue?.state === 'awaiting-confirmation')
@@ -1271,14 +1270,17 @@ export function useDeliveryWindows(input: DeliveryWindowsInput) {
     /** F-W4: a slash command the person types steps the shown read-only result pane (stage `done`; its line is in the transcript) aside, so the command's window shows. */
     closeResult: () => { if (visible?.stage.kind === 'done') close(visible); }, settleElsewhere, candidates: (runs: readonly RunView[]) => {
     settleElsewhere(runs);
-    // The first view of a Run wins (callers pass the fresh read model first); a task delivered in this session is never offered again.
+    // The first view of a Run wins (callers pass the fresh read model first); a verified rollback reopens a settled task.
     const fresh = new Map<string, RunView>();
     for (const run of runs) {
       const key = JSON.stringify([run.scopeId, run.runId]);
       if (!fresh.has(key)) fresh.set(key, run);
     }
     if (!labels) return [];
-    const awaiting = awaitingDeliveryTargets([...fresh.values()], labels.fallbackTitle).filter(target => !replaced.current.has(target.key) && !deliveredKeys.current.has(target.key) && !entries.current.get(target.key)?.delivered);
+    const awaiting = awaitingDeliveryTargets([...fresh.values()], labels.fallbackTitle).filter(target => {
+      if (target.afterRollback && !openCommands.current.has(target.key)) deliveredKeys.current.delete(target.key);
+      return !replaced.current.has(target.key) && !deliveredKeys.current.has(target.key) && !entries.current.get(target.key)?.delivered;
+    });
     for (const entry of entries.current.values()) if (entry.retryDepth && entry.queue?.state === 'awaiting-confirmation'
       && !awaiting.some(target => target.key === entry.target.key)) awaiting.push(entry.target);
     // DW round 6: a row's label is formatted for the picker only; choosing the row opens its target with the task's own title (window title, strip, lines).
@@ -1469,6 +1471,7 @@ function stageLines(entry: LinesEntry, labels: DeliveryWindowLabels, known?: Kno
     if (other && other !== attempt) rows.push(line(fillTemplate(labels.otherAttempt, { sent: other, shown: attempt }), { role: 'warning' }));
     if (earlier.patch) rows.push(line(fillTemplate(labels.earlierPatch, { attempt, count: view.files.length, added: view.added, removed: view.removed }), { bold: true }), ...fileRows(view));
     else rows.push(line(fillTemplate(labels.heldSummary, { attempt }), { role: 'muted' }),
+      ...view.inherited?.map(row => line(t('delivery.inherited', row, labels.locale))) ?? [],
       ...view.outOfScope.length ? [line(fillTemplate(labels.outOfScope, { count: view.outOfScope.length, paths: view.outOfScope.join(', ') }), { role: 'warning' })] : [],
       line(changeSummary(labels, view)), ...fileRows(view),
       ...(view.summary !== undefined && labels.cardSummary ? labels.cardSummary.lines(summaryOf(view.summary), true, true) : []).map(value => line(value)));
@@ -1477,6 +1480,7 @@ function stageLines(entry: LinesEntry, labels: DeliveryWindowLabels, known?: Kno
     if (stage.kind === 'ready' && inDiff && preview.diffs?.length) return [...rows, ...diffLines(preview, entry.fileSel ?? 0, entry.diffScroll!, labels, text)];
     // R9p: only a preview that ran the integration check has a base and source to name (an already-delivered one does not).
     if (preview.source) rows.push(line(fillTemplate(labels.check, { base: preview.base.slice(0, 12), source: preview.source }), { role: 'success' }));
+    for (const row of preview.inherited ?? []) rows.push(line(t('delivery.inherited', row, labels.locale)));
     if (preview.outOfScope.length) rows.push(line(fillTemplate(labels.outOfScope, { count: preview.outOfScope.length, paths: preview.outOfScope.join(', ') }), { role: 'warning' }));
     rows.push(line(changeSummary(labels, preview)), ...fileRows(preview));
     // DW: a fresh step's yes/no (what a yes writes, that a no writes nothing) is never a held command's: its effect may already have happened.
@@ -1496,7 +1500,7 @@ function stageLines(entry: LinesEntry, labels: DeliveryWindowLabels, known?: Kno
     // F-W10: both rows wrap between words, so the delivery command id and the ids of the rollback command (its own line) never break across rows.
     rows.push(line(fillTemplate(files ? labels.deliveredFiles : labels.delivered, { commit: delivered.commit, ref: delivered.ref, command: delivered.commandId }), { role: 'success' }));
     // A5 #12: the Run's 8-character head; each identity is one shell word (Astra 2543 P1).
-    if (files) rows.push(line(fillTemplate(labels.rollbackFiles, { scope: target.scopeId, run: shortId(target.runId), task: target.taskId }), { role: 'success' }));
+    if (files) rows.push(line(fillTemplate(labels.rollbackFiles, { scope: target.scopeId, run: target.runId, task: target.taskId }), { role: 'success' }));
   }
   const adoption = sent?.adopt; // DW: a held adoption's step names the request its y sends again (branch, commit, verification), never a fresh question
   if (stage.kind === 'delivered' && preview && delivered) {

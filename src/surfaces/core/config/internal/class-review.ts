@@ -8,6 +8,8 @@ export function classReviewLines(review: WorkClassReview, locale: Locale, known:
   const { workPermit, startPermit } = review.settings, none = t('clisetup.coding.class.noneWord', {}, locale), text = (raw: string) => terminalSafeText(redactForRecord(raw, known));
   return [...review.changes.flatMap(({ kind, classId, previousClassId, inherited }) => [...(kinds ? [t('clisetup.coding.result.kind', { kind: text(kind) }, locale)] : []),
     t('clisetup.coding.class.change', { previous: previousClassId === null ? none : text(previousClassId), workClass: classId === null ? none : text(classId) }, locale),
+    ...(kind === 'independent-review' && classId === 'review' ? [t('agent.review.setup', {}, locale)] : []),
+    ...(kind === 'independent-review' && previousClassId === 'review' && classId === null ? [t('agent.review.off', {}, locale)] : []),
     inherited ? t('config.classReview.inherited', {}, locale) : classId === null ? t('clisetup.coding.class.none', { kind: text(kind) }, locale) : !workPermit?.enabled ? t('clisetup.coding.class.permitOff', {}, locale)
       : permitKinds(workPermit, review.classes, [kind])[0]!.state === 'covered' ? t('clisetup.coding.class.covered', {}, locale) : t('clisetup.coding.class.outside', {}, locale)]),
   ...(review.layer === 'global' ? [t('config.classReview.global', {}, locale)] : []), t('clisetup.coding.class.registered', { classes: resolveTaskWorkClass(review.changes[0]!.kind, undefined, review.classes).policy.classes.map(row => text(row.id)).join(', ') }, locale),

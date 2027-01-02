@@ -1,9 +1,9 @@
 import { constants } from 'node:fs';
 import { lstat, open, readdir, readlink } from 'node:fs/promises';
 import { join, posix } from 'node:path';
-import { CodedError, DECKENT_VERSION, digestText, EMPTY_KNOWN_SECRETS, pathsShareTree, readJsonFile, redactForRecord, REDACTION_CONFIG_SECRET, writeTextAtomic } from '#platform/index.js';
+import { CodedError, DECKENT_VERSION, digestText, EMPTY_KNOWN_SECRETS, pathsShareTree, readJsonFile, projectJsonStrings, redactForRecord, REDACTION_CONFIG_SECRET, writeTextAtomic } from '#platform/index.js';
 import { classifyDependencyBinary, dependencyNativeArchive, dependencyNativeRefusal, DependencyTreePatternCache, type DependencyHit, workerTreeDenyForms, type DependencyTreeStatistics, type WorkerTreeExclusion, type WorkerTreeFinding, type WorkerTreeLimit, type WorkerTreeScan, type PackageKnownSecrets } from '#engine/index.js';
-import { archiveKind, configSecretHit, contentRule, decodedTexts, matchingContentRules, withoutNul, WORKER_TREE_PATTERN_RULES } from './content.js';
+import { archiveKind, configSecretHit, contentRule, workRule, decodedTexts, matchingContentRules, withoutNul, WORKER_TREE_PATTERN_RULES } from './content.js';
 import { historyKnownSecrets } from './history.js';
 import { createHash } from 'node:crypto';
 import { createGlobMatcher, createRegexRunner, CREDENTIAL_WORKSPACE_DENY, RegexCancelled } from '#adapters/core/workspace-read/index.js';
@@ -34,14 +34,17 @@ const UNREAD_GIT_ENTRIES: ReadonlySet<string> = new Set(['.git/objects', '.git/i
  */
 type SealedEntry = Readonly<{ path: string; kind: 'directory' | 'file' | 'link'; digest: string | null; rules?: readonly string[] }>;
 type SealedPatterns = Readonly<{ entries: readonly SealedEntry[]; collect?: (path: string, rules: readonly string[]) => void; selectedSource?: boolean }>;
-export type WorkerTreeView = Readonly<{ source: string; label: string; dependencyTree?: Readonly<{ lockfile: string }>; sealedPaths?: readonly string[]; sealedPatterns?: SealedPatterns }> | Readonly<{ text: string; label: string }>;
+export type WorkerTreeView = Readonly<{ source: string; label: string; handoffDigest?: string; dependencyTree?: Readonly<{ lockfile: string }>; sealedPaths?: readonly string[]; sealedPatterns?: SealedPatterns }> | Readonly<{ text: string; label: string }>;
 /** Everything `executeConfiguredTask` hands to a worker besides its own profile: the one list the gate scans (S6 sibling-path parity). Only a profile bind declared `dependencyTree` is the dependency class. */
 export function workerTreeViews(workspace: string, readOnlyMounts: readonly Readonly<{ source: string; target: string; dependencyTree?: Readonly<{ lockfile: string }> }>[] | undefined, start: Readonly<{
-  inputs: readonly Readonly<{ name: string; path: string }>[]; handoffInputs: readonly Readonly<{ target: string; path: string }>[];
-  dependencyContext?: Readonly<{ text: string }> }>, argv: readonly string[] = []): readonly WorkerTreeView[] {
+  inputs: readonly Readonly<{ name: string; path: string }>[]; handoffInputs: readonly Readonly<{ target: string; path: string; receipt?: { digest: string } }>[];
+  dependencyContext?: Readonly<{ text: string }> }>, argv: readonly string[] = [], delivery?: Readonly<{ task: string; core: string }>): readonly WorkerTreeView[] {
   return Object.freeze([{ source: workspace, label: '' }, ...(readOnlyMounts ?? []).map(mount => ({ source: mount.source, label: mount.target, ...(mount.dependencyTree ? { dependencyTree: mount.dependencyTree } : {}) })),
-    ...start.inputs.map(input => ({ source: input.path, label: `/deckent/inputs/${input.name}` })), ...start.handoffInputs.map(input => ({ source: input.path, label: input.target })),
+    ...start.inputs.map(input => ({ source: input.path, label: `/deckent/inputs/${input.name}` })), ...start.handoffInputs.map(input => ({ source: input.path, label: input.target,
+      ...(input.receipt && (input.target === '/deckent/inputs/_needs-input.json' || input.target === '/deckent/inputs/_shared.json'
+        || input.target.startsWith('/deckent/inputs/_handoff/') && input.target !== '/deckent/inputs/_handoff/_agent.json') && { handoffDigest: input.receipt.digest }) })),
     ...(start.dependencyContext ? [{ text: start.dependencyContext.text, label: 'prompt:dependency-context' }] : []),
+    ...(delivery ? [{ text: delivery.task, label: 'prompt:task' }, { text: delivery.core, label: 'prompt:core' }] : []),
     ...(argv.length ? [{ text: argv.join('\n'), label: 'argv' }] : [])]);
 }
 
@@ -66,7 +69,7 @@ export async function scanWorkerTree(input: string | readonly WorkerTreeView[], 
   const deny = WORKER_TREE_DENY.map(pattern => ({ pattern, match: createGlobMatcher(pattern.toLowerCase()) }));
   const allowed = options.allowPatternPaths.map(glob => ({ by: `allowPatternPaths:${glob}`, match: createGlobMatcher(glob) })), acknowledged = new Set(options.acknowledgedDenyPaths);
   const findings: WorkerTreeFinding[] = [], excluded: WorkerTreeExclusion[] = [], started = now(), deadline = started + options.timeoutMs;
-  let files = 0, total = 0, tree: DependencyTreePatternCache | undefined, sealed: Set<string> | undefined; const trees: DependencyTreeStatistics[] = [];
+  let files = 0, total = 0, handoffDigest: string | undefined, tree: DependencyTreePatternCache | undefined, sealed: Set<string> | undefined; const trees: DependencyTreeStatistics[] = [];
   let patterns: SealedPatterns | undefined, approved = new Map<string, SealedEntry>();
   const changed = () => new CodedError('NATIVE_WORKER_DEPENDENCIES_REFUSED');
   const denyHit = (...paths: readonly string[]) => { const forms = paths.flatMap(workerTreeDenyForms); return deny.find(entry => forms.some(form => entry.match(form)))?.pattern; };
@@ -116,7 +119,17 @@ export async function scanWorkerTree(input: string | readonly WorkerTreeView[], 
       }
       return;
     }
-    const rule = tree && bytes ? await tree.rule(rel, bytes, () => contentRule(runner, rel, texts)) : await contentRule(runner, rel, texts); if (rule !== null) liftable(rel, `pattern:${rule}`);
+    // Only engine-generated work fields in an exact handoff receipt are prose. Scan every other byte as file content.
+    if (handoffDigest && bytes) {
+      const rule = await workRule(runner, texts);
+      if (rule) { findings.push({ path: shown(rel), rule: 'pattern:' + rule }); return; }
+      const json = bytes.toString();
+      JSON.parse(json);
+      texts = decodedTexts(Buffer.from(projectJsonStrings(json, (value, field) =>
+        ['reason', 'request', 'acceptance', 'criteria', 'question', 'answer', 'summary', 'openQuestions', 'text'].includes(field) ? '' : value)));
+    }
+    const rule = tree && bytes ? await tree.rule(rel, bytes, () => contentRule(runner, rel, texts)) : await contentRule(runner, rel, texts); if (rule === null) return;
+    liftable(rel, 'pattern:' + rule);
   };
   const checkBytes = (row: SealedEntry | undefined, kind: SealedEntry['kind'], bytes: Buffer | null) => {
     if (row && (row.kind !== kind || row.digest !== (bytes && createHash('sha256').update(bytes).digest('hex')))) throw changed();
@@ -140,6 +153,7 @@ export async function scanWorkerTree(input: string | readonly WorkerTreeView[], 
       excluded.push({ path: shown(display), rule: `deny-path:${pattern}`, by: `acknowledgedDenyPaths:${display}` });
     }
     const info = await lstat(path), row = approved.get(inner);
+    if (handoffDigest && !info.isFile()) { findings.push({ path: shown(display), rule: 'handoff-artifact-mismatch' }); return; }
     if (info.isDirectory()) { checkBytes(row, 'directory', null); await visit(path, display + '/', inner === '' ? '' : inner + '/'); }
     else if (info.isSymbolicLink()) {
       // The link's target path is a path the worker can open: deny rules also apply after resolution relative to the link.
@@ -154,6 +168,9 @@ export async function scanWorkerTree(input: string | readonly WorkerTreeView[], 
       else await inspect(display, texts, undefined, row);
     }
     else if (info.isFile()) { const bytes = await read(path); if (bytes === null) throw new Incomplete('file-bytes', info.size, options.maxFileBytes);
+      if (handoffDigest && (!Buffer.isBuffer(bytes) || createHash('sha256').update(bytes).digest('hex') !== handoffDigest)) {
+        findings.push({ path: shown(display), rule: 'handoff-artifact-mismatch' }); return;
+      }
       if (Buffer.isBuffer(bytes)) { checkBytes(row, 'file', bytes); await inspect(display, decodedTexts(bytes), bytes, row); }
       else for (const hit of bytes) if (hit.refuse) findings.push({ path: shown(display), rule: hit.rule }); else liftable(display, hit.rule); time(); }
     else findings.push({ path: shown(display), rule: 'unscannable:special-file' });
@@ -167,6 +184,7 @@ export async function scanWorkerTree(input: string | readonly WorkerTreeView[], 
     const roots = [...views.flatMap(view => 'source' in view && view.label === '' ? [view.source] : []), ...(options.checkoutRoot ? [options.checkoutRoot] : [])];
     for (const view of views) {
       const label = view.label === '' ? '' : posix.normalize(view.label).replace(/^(?:\.?\/)+/u, '').replace(/\/+$/u, '');
+      handoffDigest = 'source' in view ? view.handoffDigest : undefined;
       patterns = 'source' in view ? view.sealedPatterns : undefined;
       approved = new Map(patterns?.entries.map(row => [row.path, row]));
       const expected = patterns?.entries.map(row => row.path) ?? ('source' in view ? view.sealedPaths : undefined);
@@ -179,7 +197,13 @@ export async function scanWorkerTree(input: string | readonly WorkerTreeView[], 
         const bytes = Buffer.byteLength(view.text); time();
         if (bytes > options.maxFileBytes) throw new Incomplete('file-bytes', bytes, options.maxFileBytes);
         if ((total += bytes) > options.maxTotalBytes) throw new Incomplete('total-bytes', total, options.maxTotalBytes);
-        await inspect(label, decodedTexts(Buffer.from(view.text)));
+        // A path acknowledgement never covers text. Only the task and its continuation carry work prose.
+        const texts = decodedTexts(Buffer.from(view.text));
+        if (knownHit(texts)) findings.push({ path: shown(label), rule: 'known-secret' });
+        else {
+          const rule = label === 'prompt:task' || label === 'prompt:dependency-context' ? await workRule(runner, texts) : await contentRule(runner, label, texts);
+          if (rule) findings.push({ path: shown(label), rule: 'pattern:' + rule });
+        }
       }
       else if (label === '') {
         await visit(view.source, '');

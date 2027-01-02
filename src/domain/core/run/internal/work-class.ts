@@ -1,6 +1,7 @@
 import { CodedError, persistedInteger, persistedString, identitySchema } from '#domain/core/primitives/index.js';
 import { z } from 'zod';
 import { exactModelIdSchema, MODEL_TIERS, REASONING_EFFORTS, workerEffortSchema, type CatalogModel, type ReasoningEffort, type WorkerEffort } from '#domain/core/provider-catalog/index.js';
+import reviewAsset from '../../../../../assets/native-coding/review-work-class.json' with { type: 'json' };
 import asset from '../../../../../assets/native-coding/work-classes.json' with { type: 'json' };
 import limits from './work-class-limits.json' with { type: 'json' };
 import assignmentData from './work-class-assignment.json' with { type: 'json' };
@@ -113,6 +114,8 @@ export const workClassRegistrySchema = z.discriminatedUnion('schemaVersion', [le
 export type WorkClassRegistry = z.infer<typeof workClassRegistrySchema>;
 /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ export type WorkClassAcceptanceProfile = z.infer<typeof workClassAcceptanceProfileSchema>;
 /** Compatibility seed until the lead admits canonical business-neutral Core identities. */
+/** Built-in optional overlay. Installing a reviewer does not enable planning or change existing policy revisions. */
+export const REVIEW_WORK_CLASSES = workClassRegistrySchema.parse(reviewAsset);
 export const CORE_WORK_CLASSES: WorkClassRegistry = workClassRegistrySchema.parse(asset);
 export class WorkerEffortError extends CodedError {
   constructor(override readonly code: 'WORKER_EFFORT_UNSUPPORTED' | 'WORK_CLASS_NOT_REGISTERED' = 'WORKER_EFFORT_UNSUPPORTED') {

@@ -603,6 +603,8 @@
   "monitor.detail.deliveryNone": "Teslim/benimseme: birleştirme, teslim ya da benimseme kaydı yok.",
   "monitor.legend.approx": "süre host'un gözlediği işçi çıkışında biter (mühürlü log bitişi yok)",
   "monitor.map.layer.globalObserver": "genel (gözlemcinin global katmanı; bu kurulumunki olmayabilir)",
+  "task.preflight.version": "İşçi CLI ön denetimi başarısız (78). İmajdaki CLI sürümü profildeki sürümle birebir eşleşmiyor. Şablonu {command} ile güncelleyin.",
+  "task.preflight.failed": "İşçi CLI ön denetimi başarısız (78). İmajdaki CLI sürümünü ve gereken seçenekleri kontrol edin. Şablonu {command} ile inceleyin.",
   "task.acceptance.noChangeProduced": "Kabul edilmedi: değişiklik üretilmedi.",
   "task.acceptance.reportMissing": "Kabul edilmedi: işçi sonuç raporu vermeden bitti.",
   "task.acceptance.reportInvalid": "Kabul edilmedi: işçinin sonuç raporu geçersizdi.",

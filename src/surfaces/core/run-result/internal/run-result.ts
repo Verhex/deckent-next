@@ -1,5 +1,5 @@
-import { t, type Locale } from '#platform/index.js';
-import { monitorDeliveryStatus, projectHumanState, runDeliveryStatus, taskDeliveryStatus, type DeliveryStatus, type HumanStateCode, type MonitorRun, type MonitorSnapshot, type RunView } from '#engine/index.js';
+import { flagWords, shellCommand, t, type Locale } from '#platform/index.js';
+import { unchangedCommandId, monitorDeliveryStatus, projectHumanState, runDeliveryStatus, taskDeliveryStatus, type DeliveryStatus, type HumanStateCode, type MonitorRun, type MonitorSnapshot, type RunView } from '#engine/index.js';
 
 // Its own unit: these words read the engine at run time, and the monitor barrel is on the path of every `deckent --version` (STARTUP-COST).
 export function deliveryWord(status: DeliveryStatus, locale: Locale): string {
@@ -27,14 +27,33 @@ export function deliveryNext(status: DeliveryStatus, locale: Locale, context?: M
     default: return '';
   }
 }
+// Only file receipts name delivery commands. A branch rollback names an adoption instead.
+export function fileRollbacksFor(task: RunView['tasks'][number], deliveryId?: string) {
+  const view = task.resultBrief?.runDelivery;
+  return (view?.receipts ?? (view ? [view] : [])).filter(row => 'application' in row && row.application === 'working-tree'
+    && (row.state === 'delivered' || row.state === 'rolling-back' || deliveryId && row.state === 'rolled-back')
+    && (!deliveryId || row.commandId === deliveryId));
+}
+export function rollbackNotice(run: RunView, locale: Locale, taskId?: string) {
+  const tasks = run.tasks?.filter(task => (!taskId || task.id === taskId) && task.resultBrief?.runDelivery?.state === 'rolling-back');
+  if (!tasks?.length) return;
+  const commands = tasks.flatMap(task => {
+    const candidates = fileRollbacksFor(task);
+    const command = t('terminal.delivery.rollbackFiles', { scope: run.scopeId, run: run.runId, task: task.id }, locale);
+    return candidates.filter(row => row.state === 'rolling-back').map(row => candidates.length > 1 && row.commandId
+      ? command + ' ' + shellCommand(flagWords('--delivery-command-id', row.commandId)) : command);
+  });
+  return commands.length ? t('monitor.result.rollbackFilesUnknown', { commands: commands.join('\n') }, locale) : t('monitor.result.rollbackUnknown', {}, locale);
+}
 export function runResultText(run: RunView | ReturnType<typeof runResult> | DeliveryStatus, locale: Locale, hint: boolean | 'short' = true): string | undefined {
-  const { status, pending, queued } = typeof run === 'string' ? { status: run, pending: false, queued: false } : 'status' in run ? run : runResult(run);
+  const { status, pending, queued, rollbackUnknown } = typeof run === 'string' ? { status: run, pending: false, queued: false, rollbackUnknown: undefined } : 'status' in run ? run : runResult(run);
+  if (rollbackUnknown) return rollbackNotice(rollbackUnknown, locale);
   if (queued && status === 'awaiting-delivery') return t('monitor.global.queued', {}, locale);
   return status && [deliveryWord(status, locale), hint && deliveryNext(pending && !queued ? 'awaiting-delivery' : status, locale, hint === 'short' ? hint : undefined)].filter(Boolean).join(' · ');
 }
 export function runResult(run: RunView) {
   const status = runDeliveryStatus(run);
-  const parts = status && status !== 'not-visible' ? run.tasks?.filter(task => task.phase === 'accepted' && task.resultBrief && taskDeliveryStatus(task.resultBrief) === 'awaiting-delivery') ?? [] : [];
+  const parts = status && status !== 'not-visible' ? run.tasks?.filter(task => task.phase === 'accepted' && task.resultBrief && (taskDeliveryStatus(task.resultBrief) === 'awaiting-delivery' || task.resultBrief.runDelivery?.state === 'rolled-back' && task.resultBrief.deliveryOutlook === 'awaiting-delivery' && !task.resultBrief.setAside)) ?? [] : [];
   const pending = parts.length > 0;
   // Only the latest ticket for this attempt counts. A mixed job still needs its person's decision.
   const queue = run.targetQueue;
@@ -44,7 +63,16 @@ export function runResult(run: RunView) {
     return ticket?.operation === 'delivery' && ticket.identity.attemptId === task.resultBrief?.attemptId
       && ticket.responsibility === 'service' && ticket.nextAction === 'wait-service';
   });
-  return { status, pending, queued, complete: status === 'none' || status === 'delivered' };
+  return { status, pending, queued, ...(run.tasks?.some(task => task.resultBrief?.runDelivery?.state === 'rolling-back') ? { rollbackUnknown: run } : {}), complete: status === 'none' || status === 'delivered' };
+}
+// The scope summary has the delivery's exact command ID but no task binding.
+function scopeRollback(run: MonitorRun, locale: Locale) {
+  const row = run.delivery;
+  if (!row || !('application' in row) || row.application !== 'working-tree' || !row.commandId || !unchangedCommandId(row.commandId)
+    || row.commandId.includes('[REDACTED]')) return t('monitor.result.rollbackUnknown', {}, locale);
+  const commands = shellCommand(['deckent', 'task', 'integration-rollback', ...flagWords('--scope', run.scopeId),
+    ...flagWords('--run', run.runId), ...flagWords('--delivery-command-id', row.commandId)]);
+  return t('monitor.result.rollbackFilesUnknown', { commands }, locale);
 }
 export function scopeRunSummary(snapshot: MonitorSnapshot, scopeId: string, locale: Locale): string[] {
   const install = snapshot.installs.find(row => row.id === 'current');
@@ -58,7 +86,7 @@ export function scopeRunSummary(snapshot: MonitorSnapshot, scopeId: string, loca
   for (const run of runs) {
     const status = monitorDeliveryStatus(run);
     if (!status) continue;
-    const line = [deliveryWord(status, locale), deliveryNext(status, locale, run)].filter(Boolean).join(' · ');
+    const line = run.delivery?.state === 'rolling-back' && status !== 'not-visible' ? scopeRollback(run, locale) : [deliveryWord(status, locale), deliveryNext(status, locale, run)].filter(Boolean).join(' · ');
     counts.set(line, (counts.get(line) ?? 0) + 1);
   }
   const lines = [globalSummary({ installs: [{ runs }] }, locale), ...Array.from(counts, ([line, count]) => count + ' ' + line)];

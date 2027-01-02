@@ -1,3 +1,5 @@
+import { projectTaskBrief } from '#engine/index.js';
+import { redactForRecord, redactWorkText } from '#platform/index.js';
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -60,6 +62,23 @@ function store(views: readonly ReturnType<typeof view>[], source?: AttemptIdenti
 }
 const scripted = (answers: (string | null)[]) => { const asked: { title: string; body?: readonly string[]; options: readonly { id: string; label: string }[] }[] = [];
   return { asked, ask: async (request: (typeof asked)[number]) => { asked.push(request); return answers.shift() ?? null; } }; };
+
+it('keeps ordinary accepted work readable in the job list without changing record and model masking', async () => {
+  registerProviderConfig();
+  const root = await project(), title = ['sk', 'SK'].join('-') + ' ve secret=true', task = 'Check token === null', token = 'sk-' + 'X9'.repeat(20);
+  const projectBrief = (title: string) => projectTaskBrief({ graph: { tasks: [{ id: 't', acceptanceCriteria: [],
+    workInput: { title, task, scope: { paths: [] }, acceptance: 'ok' } }], criterionDefinitions: [] }, execution: { tasks: [] } } as never, 't');
+  const shown = projectBrief(title);
+  expect.soft(shown).toMatchObject({ title, task });
+  expect(projectBrief(token).title).not.toContain(token);
+  for (const mask of [redactForRecord, redactWorkText]) expect(mask(title)).toBe('[REDACTED] ve secret=[REDACTED]');
+  const s = store([view([{ taskBrief: { ...brief(task), title } }])]);
+  for (const locale of ['en', 'tr'] as const) {
+    const out = sinks();
+    await runList(new Map([['--scope', 's']]), false, { ...s.context, root, env: { HOME: join(root, 'h') }, locale, stdout: out.stdout } as never, locale);
+    expect.soft(out.out.join('')).toContain(title);
+  }
+});
 
 it('run list reads the /runs query, lists waiting Runs first with short ids and the /runs state words (EN and TR), and names the default scope', async () => {
   registerProviderConfig();

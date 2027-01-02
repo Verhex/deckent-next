@@ -185,6 +185,11 @@ export function createFileSecretStore(options: FileSecretStoreOptions, spec: Pri
       if (!isSecretName(name)) return undefined;
       return (await inspectDocument())[name];
     },
+    async readSelected(select: (has: (name: string) => boolean) => readonly string[]) {
+      const document = await inspectDocument();
+      const has = (name: string) => isSecretName(name) && Object.hasOwn(document, name);
+      return select(has).filter(has).map(name => document[name]!);
+    },
     async set(name: string, value: string) {
       if (!isSecretName(name)) throw fail('SECRET_NAME_INVALID');
       if (!isSecretValue(value)) throw fail('SECRET_VALUE_INVALID');

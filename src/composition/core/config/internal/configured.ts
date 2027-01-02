@@ -1,8 +1,8 @@
 import { composeCore } from '#composition/core/root/index.js';
-import { ConfigApplication, ConfigApplicationError, ConfigChangeApprovalBroker, assertAuthorityWitness, assertConfigPersonWitness, evaluateConfigWrite, decidedRefusal, newestConfigChange, type AuthorityWitness, type ConfigApprovalPort, type ConfigChangeSubject,
+import { ConfigApplication, ConfigApplicationError, ConfigChangeApprovalBroker, configChangeApprovalActionDigest, verifyApproval, assertAuthorityWitness, assertConfigPersonWitness, evaluateConfigWrite, decidedRefusal, newestConfigChange, type AuthorityWitness, type ConfigApprovalPort, type ConfigChangeSubject,
   type ConfigDocumentPort, type ConfigSnapshot } from '#engine/index.js';
 import type { ModelReference, VerifiedPrincipal } from '#domain/index.js';
-import { attestLocalInteractiveTerminal, configLayersShareFile, createConfigFileDocuments, createConfigFileAuthority, localPrincipalChannel, localPrincipalPeer, localIntegrityKeyAbsent, openLocalIntegrityAuthority, openSqliteApprovalStore, openReadOnlyApprovalStore,
+import { checkWorkTargetPath, attestLocalInteractiveTerminal, configLayersShareFile, createConfigFileDocuments, createConfigFileAuthority, localPrincipalChannel, localPrincipalPeer, localIntegrityKeyAbsent, openLocalIntegrityAuthority, openSqliteApprovalStore, openReadOnlyApprovalStore,
   resolveTerminalModel, type TerminalModelChoice } from '#adapters/index.js';
 import { assertGlobalConfigEnvironment, globalConfigOptions, readGlobalFolder, ErrorRegistry, isAgentEnvironmentIndex, isCodedError, resolveLocale, SystemTrustedClock, t, type ConfigLoadOptions, type GlobalFolder, type Locale } from '#platform/index.js';
 import { loadConfiguredScopeAuthority, loadConfiguredScopeContext, personWitness, withScopeAudit } from '#composition/core/scoped-request/index.js';
@@ -53,7 +53,11 @@ export function createConfiguredConfigApplication(projectRoot: string, options: 
   return new ConfigApplication(guarded, { ...createConfigFileAuthority(load), approvals: configuredConfigApprovals(load, selected, locale),
     async audit(event) { await withScopeAudit(await load(event.scopeId, event.subject.kind === 'config-change' ? event.subject.layer : undefined), audit => { audit.record(event); }); },
     // Answer 205: a protected key's witness is the unmarked person (fresh K3 floor) unless a composition caller supplies its own.
-    precondition: async (input, before, after) => configuredMemoryRolloutPrecondition(projectRoot, await selected(input.layer))(input, before, after),
+    async precondition(input, before, after) {
+      // Removing a layer's value is the repair: it must pass even while the other layer still names the project.
+      if (input.value !== undefined && (input.keyPath === 'execution' || input.keyPath.startsWith('execution.workTargets'))) await checkWorkTargetPath(projectRoot, after.execution);
+      await configuredMemoryRolloutPrecondition(projectRoot, await selected(input.layer))(input, before, after);
+    },
     async witness(operation, layer) {
       const current = await selected(layer);
       await configPersonWitness(witness ?? personWitness(projectRoot, current))(operation);
@@ -108,10 +112,33 @@ function configuredConfigApprovals(load: (scopeId: string, layer?: ConfigSnapsho
         if (input.layer === 'global' && !folder) throw ErrorRegistry.createError('INSTALLATION_IDENTITY_UNAVAILABLE');
         if (folder) cardFolders.set(subject, folder);
         const locale = shown ?? resolveLocale(undefined, options.env ?? process.env, config.language);
-        return new ConfigChangeApprovalBroker(journal.store, integrity, new SystemTrustedClock(), { requestTtlMs: config.approvals.requestTtlMs, admitWithinMs: config.approvals.requestTtlMs })
-          .admit({ scopeId: input.scopeId, ...(folder ? { globalTarget: folder } : {}),
-            requester: { id: principal.id, issuer: principal.issuer, subject: principal.subject }, subject, policy: context.document,
-            policyRevision: authorization.revision, summary: configChangeSummary(subject, locale, entry), ...(personDecision ? { personDecision } : {}) });
+        const clock = new SystemTrustedClock(), requester = { id: principal.id, issuer: principal.issuer, subject: principal.subject };
+        const broker = new ConfigChangeApprovalBroker(journal.store, integrity, clock, { requestTtlMs: config.approvals.requestTtlMs, admitWithinMs: config.approvals.requestTtlMs });
+        const request = { scopeId: input.scopeId, ...(folder ? { globalTarget: folder } : {}), requester, subject, policy: context.document,
+          policyRevision: authorization.revision, summary: configChangeSummary(subject, locale, entry), ...(personDecision ? { personDecision } : {}) };
+        if (input.reusePending) {
+          // Two simultaneous CLI calls must reach the same broker digest. Bind the exact action without exposing a hash of the value in the command id.
+          const digest = (commandId: string) => configChangeApprovalActionDigest(input.scopeId, { ...subject, commandId }, requester, folder ?? undefined);
+          const basis = digest('cli');
+          const next = (previous?: string) => 'config-' + integrity.sign(JSON.stringify(['cli-pending', basis, authorization.revision, subject.ruleId, previous]));
+          // Follow only this change's closed cards by indexed digest. A denial, expiry or allow never carries to the next request.
+          let commandId = next();
+          for (;;) {
+            const found = journal.store.findConfigChange(input.scopeId, digest(commandId));
+            if (!found) break;
+            const record = verifyApproval(found, integrity);
+            if (record.status === 'pending' && clock.sample().wallMs < record.request.expiresAt) break;
+            commandId = next(record.request.approvalId);
+          }
+          const admission = broker.admit({ ...request, subject: { ...subject, commandId } });
+          // A decision between lookup and admission still requires the original continuation.
+          if (!('pending' in admission)) throw new ConfigApplicationError('CONFIG_APPROVAL_STALE');
+          return { ...admission, commandId };
+        }
+        const admission = broker.admit(request);
+        if ('pending' in admission) return admission;
+        const { approved } = admission;
+        return { approved: { ...approved, used: () => approvalUsed(context, input.scopeId, approved.approvalId) } };
       } finally { journal.close(); }
     },
   };
@@ -158,6 +185,19 @@ export async function ownConfigChangeRequest(context: Pick<Awaited<ReturnType<ty
     const found = newestConfigChange(journal.store, integrity, { scopeId, requester: principal, keyPath, prefix });
     if (!found) return null;
     const { approvalId } = found.record.request, state = requestState(found.record, new SystemTrustedClock().sample().wallMs, config.approvals.requestTtlMs);
-    return { commandId: found.commandId, approvalId, state: state === 'allowed' && await approvalUsed(context, scopeId, approvalId) ? 'used' as const : state };
+    // An interruption can outlast the window. Expiry never substitutes for a readable audit.
+    const used = (state === 'allowed' || state === 'expired') && await approvalUsed(context, scopeId, approvalId);
+    return { commandId: found.commandId, approvalId, state: used ? 'used' as const : state };
   } finally { journal.close(); }
+}
+
+/** A setup or lease keeps its command until use or expiry. A refusal stays with the same command. */
+export async function projectSettingCommand(context: Parameters<typeof ownConfigChangeRequest>[0] & { readonly document: unknown },
+  scopeId: string, keyPath: string, base: string) {
+  const { principal } = context;
+  if (evaluateConfigWrite(context.document, principal, { principal, scopeId, keyPath, layer: 'project', commandId: base }).decision === 'allow') return base;
+  const request = await ownConfigChangeRequest(context, scopeId, keyPath, base);
+  if (!request) return base;
+  // Concurrent callers seeing the same previous card must submit the same new command to the broker.
+  return request.state === 'used' || request.state === 'expired' ? `${base}:${request.approvalId}` : request.commandId;
 }

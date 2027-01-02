@@ -1,3 +1,4 @@
+import { workSecretContext } from '#composition/core/secrets/index.js';
 import { prepareNativeWorkerInputs, nativeWorkerViewSandboxes } from './worker-inputs.js';
 import { ErrorRegistry, getConfigKnownSecrets, productResourcePath, type ConfigLoadOptions } from '#platform/index.js';
 import { agentWorkspaceDeny, createWorkspaceReadTools, workspaceReadResultBytes, agentAuthorityPaths, agentTurnWriteFloor, isSelfSourceProject,
@@ -18,7 +19,7 @@ export async function nativeWorkerToolFloor(root: string, request: Parameters<Op
   const context = { ...loaded, policy: contextPolicySource(loaded),
     async freshConfig() { const config = await loadComposedConfig(root, { ...options, heal: false });
       if (JSON.stringify(config.productLayout) !== JSON.stringify(loaded.layout)) throw ErrorRegistry.createError('PROJECT_ATTACHMENT_CHANGED'); return config; } };
-  const env = options.env ?? process.env, known = getConfigKnownSecrets(context.config);
+  const env = options.env ?? process.env, known = getConfigKnownSecrets((await workSecretContext(context, options)).config);
   // `service.responseMaxBytes` is the transport cap and may be wider than a read result (2026-11-15: a 4 MiB transport cap failed every native dispatch on a RangeError).
   const readResultBytes = workspaceReadResultBytes(context.config.service.responseMaxBytes);
   const workspace = await createWorkspaceReadTools(request.workspace, { deny: agentWorkspaceDeny(request.workspace, context.layout, false, env),

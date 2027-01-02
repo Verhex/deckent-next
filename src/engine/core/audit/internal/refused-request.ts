@@ -5,7 +5,7 @@ import { AUDIT_PAGE_MAX, type AuditApplication } from './application.js';
 
 // A lost planning reply precedes admission. A lost write reply (including the old generic fallback) proves no refusal.
 export const isRunRequestRefusal = (code: string) => !isUnconfirmedAdmission(code) &&
-  !['BRAIN_CANCELLED', 'CHAT_PACKAGE_APPROVAL_CARD_TOO_LARGE'].includes(code);
+  !['WORK_TEXT_SECRET_REFUSED', 'BRAIN_CANCELLED', 'CHAT_PACKAGE_APPROVAL_CARD_TOO_LARGE'].includes(code);
 type Refusal = Extract<AuditEvent['subject'], { kind: 'run-request-refused' }>;
 /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). A refused work request as the person sees it again: when, which typed refusal, and the redacted start of what was asked. */
 export type RefusedRunRequest = Readonly<{ atMs: number; commandId: string; code: string; title: string }>;

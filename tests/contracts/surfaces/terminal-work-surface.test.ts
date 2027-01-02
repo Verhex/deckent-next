@@ -264,6 +264,20 @@ describe('work surface: approvals', () => {
     expect(view.frame()).not.toContain(id);
   });
 
+  it('F6: an allowed setting needs the original command to apply, a denial does not', async () => {
+    for (const [locale, key, next] of [['en', 'y', 'Run the same command again'], ['tr', 'y', 'Aynı komutu yeniden çalıştırın'], ['en', 'n', 'Run the same command again']] as const) {
+      const fake = approvals([approval('setting', { config: { action: 'set', layer: 'project', keyPath: 'terminal.theme', ruleId: 'company' } })]);
+      const view = mount({ labels: { ...labels, work: workSurfaceLabels(locale) }, ledger: fake.ledger, pollMs: 10_000 });
+      await view.type('/approvals\r');
+      await until(() => fake.lists() > 0 && view.frame().includes('> 1.'), 'picker');
+      await view.instance.waitUntilRenderFlush(); await settle(30); await view.type('\r');
+      await until(() => view.frame().includes('terminal.theme'), 'setting card'); await settle(40);
+      await view.type(key); await until(() => fake.decisions.length === 1, 'decision'); await settle(60);
+      expect(view.stdout.text.includes(next)).toBe(key === 'y');
+      view.instance.unmount();
+    }
+  });
+
   it('lists pending approvals and decides one card at a time: y approves, "a" never approves, Enter and Esc deny', async () => {
     const fake = approvals([approval('ap-1'), approval('ap-2'), approval('ap-3'), approval('done', { status: 'decided', revision: 1, decision: 'allow' })]);
     const view = mount({ ledger: fake.ledger, pollMs: 10_000 });
@@ -383,6 +397,17 @@ describe('work surface: /cancel', () => {
 describe('work surface: /cancel window in human words (T2 integration: L1 window x L3 card words)', () => {
   const runId = '3f2a9c1e-8b4d-4e7a-9c55-1d2e3f4a5b6c';
   const run = { runId, scopeId: 'scope-a', revision: 4, cancellationRequested: false, tasks: [{ id: 'readme-clone-note', kind: 'verify', phase: 'pending' }, { phase: 'pending' }, { phase: 'active' }] } as unknown as RunView;
+  it.each(['en', 'tr'] as const)('shows the vault warning on the %s cancellation card and still requires confirmation', async locale => {
+    const cancelRun = vi.fn(async () => 'CANCEL-OUTCOME rendered');
+    const view = mount({ labels: { ...labels, work: workSurfaceLabels(locale) }, ledger: { ...baseLedger,
+      async listRunIds() { return [runId]; }, async inspectRun() { return { ...run, workTextHidden: 'deck' as const }; }, cancelRun } });
+    await view.type('/cancel\r'); await view.card('readme-clone-note', 'cancel picker'); await view.type('\r');
+    await view.card(locale === 'en' ? 'Cancel run 3f2a9c1e?' : '3f2a9c1e işi iptal edilsin mi?', 'cancel window');
+    expect(view.frame()).toContain(locale === 'en' ? 'Cannot read .deck' : '.deck okunamadı');
+    expect(view.frame()).toContain('deckent secret list'); expect(cancelRun).not.toHaveBeenCalled();
+    await view.type('y'); await until(() => view.stdout.text.includes('CANCEL-OUTCOME rendered'), 'cancelled');
+    expect(cancelRun).toHaveBeenCalledWith(runId, run.revision);
+  });
   it.each([
     ['en', 'Cancel run 3f2a9c1e?', '2 waiting, 1 running', `Run identity: ${runId}`, 'Run 3f2a9c1e was not cancelled.'],
     ['tr', '3f2a9c1e işi iptal edilsin mi?', '2 bekliyor, 1 çalışıyor', `İş kimliği: ${runId}`, '3f2a9c1e işi iptal edilmedi.'],

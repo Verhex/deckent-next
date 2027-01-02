@@ -39,6 +39,16 @@ risk can replace a card you already answered.
 A normal finish is recorded only after the final message was written to the connection. That does not prove you read it:
 check the recorded job before you ask again.
 
+## How many times can I use a settings approval?
+
+Once. If your organization requires approval for `deckent config set` or `deckent config unset`, the CLI prints the
+`--command-id` and `--expect` options when it opens the request. Repeating the same command without a command ID while
+the request is pending shows the same card. Approval alone leaves the file unchanged. To apply the change, run the
+same command again with both options from the first request.
+Restoring the previous file does not restore the approval, even if it has time left.
+If you see `CONFIG_APPROVAL_USED`, check the setting with `deckent config explain <key>`. If you still want the change,
+request it again with a new command. Omit the old `--command-id` and `--expect` so deckent can prepare a fresh preview.
+
 ## Starting and delivering without a card each time
 
 Two settings let one answer of yours cover more than one step. Both are off by default.
@@ -256,7 +266,14 @@ types the eight characters shown at the end. Keep the window size fixed while yo
   owner; `none` closes them. AI tools, pipes and CI cannot do this.
 - **Keys.** A provider key lives in the main vault or in a project vault; outside a terminal, `deckent secret set` needs `--main` or
   `--project`. A project can use a main-vault key only after a person grants it with `deckent secret grant NAME --scope SCOPE_ID`.
-  Project keys need a `.deck` file, which holds references only.
+  Running `deckent secret set` alone does not enable work text checks. For a project key, start the project's `.deck`
+  file with `DECK_FORMAT=1` and declare `NAME=project` on a separate line. Keep the value out of the file.
+  Each check uses current settings, declared project values and main vault values granted to this project.
+- **If the vault cannot be read**, you can still list, inspect, watch, hold, close or cancel jobs.
+  Work text and model reports appear as `[REDACTED]`. Fix declarations in `.deck` and check with `deckent secret list`.
+  For the main vault, check access with `deckent doctor`. Restore a damaged vault from a verified backup.
+  New proposals, direct jobs, model turns, worker launches and handoffs are blocked. After repair, the service
+  automatically continues jobs waiting only on this check after `runRuntime.failureBackoffMs` (at least one second), under current permissions.
 
 ## Delegate decision steps to AI
 

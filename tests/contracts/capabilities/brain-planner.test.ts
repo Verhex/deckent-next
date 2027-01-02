@@ -96,7 +96,18 @@ it('masks both credential-shaped and known escaped secrets before model context,
   const prompt = prepareBrainPrompt({ ...command, intent: 'api_key=sk-fixture ' + secret }, CORE_WORK_CLASSES, { notes: secret }, {}, known);
   expect(JSON.stringify(prompt.messages)).not.toContain('sk-fixture'); expect(prompt.messages[1]!.content).not.toContain(JSON.stringify(secret).slice(1, -1));
   expect(JSON.parse(prompt.messages[1]!.content).intent).toContain('[REDACTED]');
+  const raw = JSON.stringify({ ...draft, graph: { ...graph, criterionDefinitions: [{ ...graph.criterionDefinitions[0]!, description: secret }] } });
+  expect(() => parseBrainDraft(raw, known, { requireCurrentGraph: true })).toThrow(expect.objectContaining({
+    code: 'WORK_TEXT_SECRET_REFUSED', params: { taskId: 'task', field: 'criterionDefinitions[0].description' } }));
   const parsed = parseBrainDraft(JSON.stringify({ ...draft, graph: { ...graph,
     criterionDefinitions: [{ ...graph.criterionDefinitions[0]!, description: secret }] } }), known);
   expect(parsed.graph.criterionDefinitions[0]!.description).toBe('‹secret:FIXTURE›');
+});
+
+it('never joins a configured secret in the model task id on a work refusal', () => {
+  const known = snapshotKnownSecrets([{ name: null, value: 'samplevalue' }]);
+  const raw = JSON.stringify({ ...draft, graph: { ...graph, tasks: [{ ...graph.tasks[0]!, id: 'sample\u0085value' }],
+    criterionDefinitions: [{ ...graph.criterionDefinitions[0]!, description: 'samplevalue' }] } });
+  expect(() => parseBrainDraft(raw, known, { requireCurrentGraph: true })).toThrow(expect.objectContaining({
+    code: 'WORK_TEXT_SECRET_REFUSED', params: { taskId: '[REDACTED]', field: 'criterionDefinitions[0].description' } }));
 });

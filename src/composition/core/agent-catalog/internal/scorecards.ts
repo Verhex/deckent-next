@@ -2,14 +2,13 @@ import { randomUUID } from 'node:crypto';
 import { readdir } from 'node:fs/promises';
 import { CATALOG_EVOLUTION_PASS_MODES, assertAuthorityWitness, catalogAggregatorFor, configServiceState, evaluateConfigWrite, installationOwnScopes, PolicyAuthorizationError, SignerKeyApplication, type AgentCatalogDependencies, type AuthorityWitness, type ScorecardResult, type ScorecardState } from '#engine/index.js';
 import type { SignerKey } from '#domain/index.js';
-import { configLayersShareTarget, localPrincipalChannel, localPrincipalPeer, withPrivateKeyFile } from '#adapters/index.js';
-import { ED25519_PKCS8_BYTES, ErrorRegistry, ed25519Signer, inspectProductDirectory, isCodedError, matchRuntimeBuild, readRunningBuild, serviceManagerRestartCommand, sha256, type BuildIdentity,
+import { openSqliteCatalogEvolutionStore, configLayersShareTarget, localPrincipalChannel, localPrincipalPeer, withPrivateKeyFile } from '#adapters/index.js';
+import { ED25519_PKCS8_BYTES, ed25519Signer, inspectProductDirectory, isCodedError, matchRuntimeBuild, readRunningBuild, serviceManagerRestartCommand, sha256, type BuildIdentity,
   type ConfigLoadOptions, type ProductLayout, type ServiceManagerUnit } from '#platform/index.js';
 import { createConfiguredConfigApplication, ownConfigChangeRequest } from '#composition/core/config/index.js';
 import { loadConfiguredScopeContext, personWitness } from '#composition/core/scoped-request/index.js';
 import { queryFailure } from '#composition/core/query-errors/index.js';
 import { catalogDependencies, type ScopeContext } from './application.js';
-import { inspectConfiguredAgentStats } from './stats.js';
 
 /** The service facts and the restart the CLI host owns. `describe` throws LOCAL_RUNTIME_UNAVAILABLE when none runs. */
 export interface ScorecardServicePort {
@@ -80,6 +79,12 @@ async function requestOf(context: ScopeContext, scopeId: string, digest: string 
   const found = await ownConfigChangeRequest(context, scopeId, MODE, REQUESTS);
   return found && (found.state === 'refused' || found.commandId.startsWith(requestPrefix(digest))) ? found : null;
 }
+// Preserve catalog inspection and the pass digest check. No job, output, position or count is returned.
+async function hasPass(context: ScopeContext, deps: AgentCatalogDependencies, scopeId: string) {
+  await deps.authorize('inspect', scopeId, context.principal);
+  const store = openSqliteCatalogEvolutionStore(await context.path(), context.config.storage.sqlite, 'read');
+  try { return (await store.lastPass(scopeId)) !== null; } finally { store.close(); }
+}
 /** Reads only, for `--status` too: no write context is opened, no key, identity, membership, database or migration is made. */
 async function read(root: string, scopeId: string, given: ConfigLoadOptions, port: ScorecardServicePort): Promise<Reading> {
   const options = { ...given, heal: false, force: true }, context = await loadConfiguredScopeContext(root, scopeId, options, 'read'), deps = catalogDependencies(context);
@@ -102,7 +107,7 @@ async function read(root: string, scopeId: string, given: ConfigLoadOptions, por
   // Nothing this setup does can record a scope the service passes over: said before any effect, whatever else is in place.
   const status = !reached.includes(scopeId) ? 'scope-not-watched' : signer.state === 'file-missing' || signer.state === 'log-broken' || (keyNeeded && !enrol) || (modeNeeded && permission.mode === 'deny') ? 'blocked'
     : (keyNeeded && !keyWaits) || modeNeeded || restarts ? 'needed' : service.state === 'stopped' ? 'service-stopped' : !service.current ? 'service-pending'
-      : (await inspectConfiguredAgentStats(root, { schemaVersion: 1, scopeId, limit: 1 }, options)).lastPass ? 'recording' : 'waiting-first-result';
+      : await hasPass(context, deps, scopeId) ? 'recording' : 'waiting-first-result';
   const shown = { schemaVersion: 1 as const, scopeId, status, signer, keyWaits, unregisteredKeys: await hasUnregisteredKeys(context, deps), mode, layer, permission, approval: request && { approvalId: request.approvalId, state: request.state },
     scopes, hiddenScopes, service } as const;
   return { context, deps, digest, instanceId, request, state: { ...shown, previewDigest: sha256(JSON.stringify({ ...shown, revision, digest, instanceId })) } };
@@ -142,9 +147,7 @@ export const configuredScorecards = (port: ScorecardServicePort, witness?: Autho
         if (passOff(state.mode)) {
           // An open or allowed request goes on under its own command; a refused, expired or already used one is final for its command, and this person's Yes, given on a card that says so, asks anew.
           const commandId = request && (request.state === 'pending' || request.state === 'allowed') ? request.commandId : `${requestPrefix(digest)}${randomUUID()}`;
-          // One approval, one write: asked again under the write lock, where no other run can use it in between.
-          const unused = async () => { if ((await ownConfigChangeRequest(context, scopeId, MODE, commandId))?.state === 'used') throw ErrorRegistry.createError('CONFIG_APPROVAL_STALE'); };
-          const written = await createConfiguredConfigApplication(root, options, unused, person).submit('set', { keyPath: MODE, value: 'shadow', layer: state.layer, principal: context.principal, scopeId, commandId, expect: digest });
+          const written = await createConfiguredConfigApplication(root, options, undefined, person).submit('set', { keyPath: MODE, value: 'shadow', layer: state.layer, principal: context.principal, scopeId, commandId, expect: digest });
           if (written.status === 'approval-pending') return await settle('approval-pending', { approvalId: written.approval.approvalId });
           did.mode = true;
         }
@@ -162,7 +165,7 @@ export const configuredScorecards = (port: ScorecardServicePort, witness?: Autho
           did.key = true;
         }
       } catch (error) {
-        if (isCodedError(error, 'CONFIG_CONCURRENT_REVISION_HOLD') || isCodedError(error, 'CONFIG_APPROVAL_STALE')) return await settle('changed');
+        if (isCodedError(error, 'CONFIG_CONCURRENT_REVISION_HOLD') || isCodedError(error, 'CONFIG_APPROVAL_STALE') || isCodedError(error, 'CONFIG_APPROVAL_USED')) return await settle('changed');
         return await settle('failed', { failure: queryFailure(error) });
       }
       return await settle('applied');

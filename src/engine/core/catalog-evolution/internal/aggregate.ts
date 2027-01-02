@@ -1,11 +1,12 @@
 import { ATTRIBUTABLE_FAILURE_CAUSES, CatalogEvolutionError, NON_ATTRIBUTABLE_FAILURE_CAUSES, STATS_MICRO, attributableFailure, nearestRankMicro, wilsonIntervalMicro,
   type CatalogEvolutionRegistry } from '#domain/index.js';
 import { sha256 } from '#platform/index.js';
-import type { CatalogEvolutionRow, KeyStats, ModelFacts, RollupStats } from './contract.js';
+import type { CatalogEvolutionRow, KeyStats, ObservedStats, ModelFacts, RollupStats } from './contract.js';
 
 const DAY_MS = 86_400_000;
 /** One counted Task (its current task row of the highest Attempt) or one excluded observation (quota park, Run incomplete). */
 export type CatalogEntry = Readonly<{ position: number; digest: string; atMs: number | null; task: string; sequence: number; workClass: string | null; agent: Readonly<{ agentId: string; revision: number }> | null;
+  result?: CatalogEvolutionRow['result'];
   status: 'accepted' | 'failed' | 'awaiting-decision'; cause: string | undefined; legacy: boolean; durationMs: number | null; cost: string | null;
   model: Readonly<{ channelId: string; modelId: string }> | null; effort: string | null; human: boolean; assigned: boolean; kinds: readonly string[] }>;
 type CatalogEvent = Readonly<{ position: number; atMs: number | null; workClass: string | null; agent: CatalogEntry['agent']; kind: 'quota-park' | 'run-incomplete' }>;
@@ -19,11 +20,11 @@ type Match = (row: Pick<CatalogEntry, 'workClass' | 'agent'>) => boolean;
  */
 export function catalogEntries(scopeId: string, rows: readonly CatalogEvolutionRow[]): CatalogEntries {
   const tasks: CatalogEntry[] = [], events: CatalogEvent[] = [];
-  for (const { position, digest, atMs, metric } of rows) {
+  for (const { position, digest, atMs, metric, result } of rows) {
     if (metric.identity.scopeId !== scopeId) throw new CatalogEvolutionError('CATALOG_EVOLUTION_CORRUPT');
     const v2 = metric.schemaVersion === 2 ? metric : null, agent = v2?.agent ?? null;
     if (metric.outcome.kind !== 'task') { events.push({ position, atMs, workClass: metric.workClass, agent, kind: metric.outcome.kind === 'quota-park' ? 'quota-park' : 'run-incomplete' }); continue; }
-    tasks.push({ position, digest, atMs, task: JSON.stringify([metric.identity.runId, metric.identity.taskId]), sequence: metric.attemptSequence, workClass: metric.workClass, agent,
+    tasks.push({ ...(result ? { result } : {}), position, digest, atMs, task: JSON.stringify([metric.identity.runId, metric.identity.taskId]), sequence: metric.attemptSequence, workClass: metric.workClass ?? result?.workClass ?? null, agent,
       status: metric.outcome.status, cause: v2?.failureCause, legacy: !v2, durationMs: metric.durationMs, cost: metric.cost?.amountUsdNanos ?? null, model: metric.model,
       effort: v2?.effort?.level ?? null, human: v2?.outcome.kind === 'task' && v2.outcome.decision === 'human', assigned: v2?.assignment !== undefined, kinds: v2?.evidenceKinds ?? [] });
   }
@@ -58,13 +59,20 @@ const zeroes = (keys: readonly string[]) => Object.fromEntries(keys.map(key => [
  * (`nowMs` is sealed on the pass record, so the window is reproducible), Wilson on accepted vs attributable failures, every other failure in its
  * own bucket, `unknown`-only evidence, legacy, undated, awaiting, quota-park and Run-incomplete rows counted apart. `facts` absent: no per-model split.
  */
-export function keyStats(entries: CatalogEntries, registry: CatalogEvolutionRegistry, nowMs: number, match: Match, facts?: ModelFacts, after = 0): KeyStats {
+export function keyStats(entries: CatalogEntries, registry: CatalogEvolutionRegistry, nowMs: number, match: Match, facts: ModelFacts | undefined, after: number, observed: true): ObservedStats;
+export function keyStats(entries: CatalogEntries, registry: CatalogEvolutionRegistry, nowMs: number, match: Match, facts?: ModelFacts, after?: number): KeyStats;
+export function keyStats(entries: CatalogEntries, registry: CatalogEvolutionRegistry, nowMs: number, match: Match, facts?: ModelFacts, after = 0, observed = false): KeyStats {
   const { windowMaxDays, periodDays, modelMixMax, zMicro, durationPercentileMicro } = registry.stats, cutoff = nowMs - windowMaxDays * DAY_MS;
   const unknown = (row: CatalogEntry) => unknownOnly(registry, row);
   const matching = entries.tasks.filter(row => row.position > after && match(row)), recent = (row: { atMs: number | null }) => row.atMs !== null && row.atMs >= cutoff;
   const decided = matching.filter(row => !row.legacy && row.status !== 'awaiting-decision' && row.atMs !== null);
-  const window = windowRows(entries, registry, nowMs, match, after);
-  const counted = window.filter(row => row.status === 'accepted' || attributableFailure(row.cause)), successes = counted.filter(row => row.status === 'accepted');
+  const recorded = observed ? matching.filter(recent).slice(-registry.stats.windowTasks) : [];
+  const window = windowRows(observed ? { tasks: recorded, events: [] } : entries, registry, nowMs, match, after);
+  // Only the interactive read carries current task evidence. The signed pass retains its versioned window.
+  const reviews = recorded.filter(row => row.result?.reviewCompleted !== undefined);
+  const completed = (row: CatalogEntry) => observed && row.result?.reviewCompleted === true;
+  const counted = window.filter(row => !completed(row) && (row.status === 'accepted' ? !observed || row.result?.verified === true : attributableFailure(row.cause)));
+  const successes = counted.filter(row => row.status === 'accepted');
   const failures = { ...zeroes(ATTRIBUTABLE_FAILURE_CAUSES), ...tally(counted.filter(row => row.status === 'failed').map(row => row.cause!)) };
   const others = window.filter(row => row.status === 'failed' && !attributableFailure(row.cause)), unattributable = { ...zeroes(NON_ATTRIBUTABLE_FAILURE_CAUSES), ...tally(others.map(row => row.cause ?? 'unattributed')) };
   const events = entries.events.filter(row => row.position > after && match(row) && recent(row)), durations = window.flatMap(row => row.durationMs === null ? [] : [row.durationMs]);
@@ -72,10 +80,12 @@ export function keyStats(entries: CatalogEntries, registry: CatalogEvolutionRegi
   const groups = [...counted.reduce((out, row) => out.set(modelKey(row), [...out.get(modelKey(row)) ?? [], row]), new Map<string, CatalogEntry[]>())]
     .sort(([a, left], [b, right]) => right.length - left.length || (a < b ? -1 : a > b ? 1 : 0));
   const ascending = [...window].sort((a, b) => a.position - b.position);
-  return Object.freeze({ decided: window.length, n: counted.length, successes: successes.length, wilson: wilsonIntervalMicro(successes.length, counted.length, zMicro),
+  return Object.freeze({ ...(observed ? { ...(reviews.length && { reviewsCompleted: reviews.filter(completed).length }),
+    ran: recorded.filter(row => row.result?.ran).length, verified: successes.length, delivered: recorded.filter(row => row.result?.delivered).length } : {}),
+    decided: window.length, n: counted.length, successes: successes.length, wilson: wilsonIntervalMicro(successes.length, counted.length, zMicro),
     failures: Object.freeze(failures), unattributable: Object.freeze(unattributable),
     nonAttributableShareMicro: window.length ? Math.floor((others.length * STATS_MICRO) / window.length) : null,
-    excluded: Object.freeze({ awaitingDecision: matching.filter(row => row.status === 'awaiting-decision' && !row.legacy && (row.atMs === null || recent(row))).length,
+    excluded: Object.freeze({ awaitingDecision: matching.filter(row => row.status === 'awaiting-decision' && !completed(row) && !row.legacy && (row.atMs === null || recent(row))).length,
       quotaPark: events.filter(row => row.kind === 'quota-park').length, runIncomplete: events.filter(row => row.kind === 'run-incomplete').length,
       unknownEvidence: decided.filter(row => recent(row) && unknown(row)).length, legacy: matching.filter(row => row.legacy).length,
       undated: matching.filter(row => !row.legacy && row.status !== 'awaiting-decision' && row.atMs === null).length }),

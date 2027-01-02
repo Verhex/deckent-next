@@ -9,10 +9,21 @@ export type IntegrationCommand = z.infer<typeof integrationCommandSchema>;
  * worker started. `left` null = one of those patches cannot be read, so nothing proves that they are on a branch. `undone`: the paths they changed that stand in this
  * part's result as at the Run's first base (`first`), so its patch does not name them; `written` = what the starts put there. */
 export interface PatchStarts { readonly written: ReadonlyMap<string, readonly (PatchFile | null)[]>; readonly left: ReadonlyMap<string, PatchFile | null> | null;
+  /** Display only. A recorded direct start supplied this exact file in its own declared scope. */
+  readonly inherited?: readonly Readonly<{ task: string; path: string }>[];
+  readonly held?: readonly WorkspacePatch[];
   readonly undone?: ReadonlyMap<string, Readonly<{ first: PatchFile | null; written: readonly (PatchFile | null)[] }>> }
 /** A patch as it applies on one base commit: what a card shows, a permit measures and the delivery writes. `startsProven`: its starts are really on that commit. */
-export interface EffectivePatch { readonly patch: WorkspacePatch; readonly startsProven: boolean; readonly merged?: true }
-export interface IntegrationObservation { readonly digest: string; readonly source: string; readonly head: string; /** For a patch with starts, account for those already on `head`. */ readonly effective?: EffectivePatch }
+export interface EffectivePatch {
+  readonly inherited?: PatchStarts['inherited'];
+  readonly patch: WorkspacePatch; readonly startsProven: boolean; readonly merged?: true;
+  /** Candidate-local evidence for changes omitted because the target already holds them, and for reversals of accepted starts. */
+  readonly alreadyPresent?: ReadonlyMap<string, PatchFile | null>;
+  /** Local permissions proven by the previous writer, checked again under the checkout lock. */
+  readonly permissions?: ReadonlyMap<string, number>;
+  readonly reversals?: ReadonlyMap<string, PatchFile | null>;
+}
+export interface IntegrationObservation { readonly baseRef?: string; readonly digest: string; readonly source: string; readonly head: string; /** For a patch with starts, account for those already on `head`. */ readonly effective?: EffectivePatch }
 const manifestFields = { kind: z.literal('integration-candidate'),
   command: integrationCommandSchema, patch: artifactReceiptSchema, observation: z.string().regex(/^[a-f0-9]{64}$/),
   workspace: persistedString(z.string().min(1)), snapshotDigest: z.string().regex(/^[a-f0-9]{64}$/),

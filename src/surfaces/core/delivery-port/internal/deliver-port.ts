@@ -48,13 +48,13 @@ export async function changeDismissal(context: Pick<DeliveryPortHost, 'askDelive
   return action === 'dismiss' && context.askDelivery ? context.askDelivery.decline({ scopeId, runId, taskId }).catch(() => 'none' as const) : 'none';
 }
 
-/** The newest recorded attempt of a Run's task (the identity `deckent task … --run --task` resolves); never guessed from a Run view. */
+/** The receipt's exact attempt, otherwise the newest recorded attempt of a Run's task (the identity `deckent task … --run --task` resolves); never guessed from a Run view. */
 export async function resolveLatestAttempt(inspectInventory: InventoryQueryHandler, root: string, scopeId: string, runId: string, taskId: string,
-  options: ConfigLoadOptions): Promise<AttemptIdentity> {
+  options: ConfigLoadOptions, attemptId?: string): Promise<AttemptIdentity> {
   let best: AttemptIdentity | undefined, after: string | null = null;
   do {
     const { page } = await inspectInventory(root, { schemaVersion: 1, scopeId, after }, options);
-    for (const { identity } of page.entries) if (identity.runId === runId && identity.taskId === taskId && (!best || identity.generation > best.generation)) best = identity;
+    for (const { identity } of page.entries) if (identity.runId === runId && identity.taskId === taskId && (!attemptId || identity.attemptId === attemptId) && (!best || identity.generation > best.generation)) best = identity;
     after = page.nextAfter;
   } while (after !== null);
   if (!best) throw ErrorRegistry.createError('ATTEMPT_NOT_FOUND', { params: { run: runId, task: taskId } });
@@ -104,14 +104,14 @@ function deliveryChecks(root: string, options: ConfigLoadOptions, inspectRun: De
     const { attemptId } = identity, current = await currentSelection(target, identity);
     if (current.attemptId !== attemptId || target.attemptId !== undefined && target.attemptId !== attemptId ||
       current.delivered?.commandId !== target.delivered?.commandId || current.delivered?.commit !== target.delivered?.commit ||
-      current.candidateCommandId !== target.candidateCommandId) throw ErrorRegistry.createError('RUN_STORE_CONFLICT');
+      current.afterRollback !== target.afterRollback || current.candidateCommandId !== target.candidateCommandId) throw ErrorRegistry.createError('RUN_STORE_CONFLICT');
   };
-  const checkFresh: NonNullable<TerminalDeliveryPort['checkFresh']> = async ({ identity, target, binding, queueTarget }) => {
+  const checkFresh: NonNullable<TerminalDeliveryPort['checkFresh']> = async ({ identity, target, binding, queueTarget, workingTree }) => {
     if (target.retry) {
       const { scopeId, runId, taskId, attemptId } = target.retry;
       const result = await reconcileDelivery?.(root, target.retry, options);
       if (!binding || queueTarget || identity.scopeId !== scopeId || identity.runId !== runId || identity.taskId !== taskId || identity.attemptId !== attemptId
-        || result?.state !== 'unpublished' || result.candidateCommandId !== target.candidateCommandId) throw ErrorRegistry.createError('RUN_STORE_CONFLICT');
+        || result?.state !== (workingTree ? 'remaining' : 'unpublished') || result.candidateCommandId !== target.candidateCommandId) throw ErrorRegistry.createError('RUN_STORE_CONFLICT');
       return;
     }
     await checkSelection(identity, target);
@@ -229,10 +229,15 @@ export function terminalDeliveryPort(root: string, context: DeliveryPortHost, op
       // The direct path writes a dedicated delivery ref (no target branch yet, no system verification Run); the window lists the files itself.
       const summary = describe ? (await summaries([{ schemaVersion: 1, identity, operation: 'deliver', target: null, verificationRunId: null, topPaths: 0 }]))[0] ?? null : undefined;
       if (config.execution?.workTargets?.targets[0] && !queue) throw ErrorRegistry.createError('RUNTIME_SERVICE_TRANSPORT');
+      // The card explains cumulative patches. The original scope and risk facts still govern every write.
+      const outside = new Set(checked.scope.status === 'out-of-scope' ? checked.scope.outOfScope : []);
+      const inherited = checked.scope.mode === 'warn' ? checked.inherited?.filter(row => outside.delete(row.path)) : undefined;
+      const cardSummary = inherited?.length && !outside.size && summary?.change.state === 'available' && summary.change.outOfScopeCount === inherited.length
+        ? { ...summary, risk: { ...summary.risk, flags: summary.risk.flags.filter(flag => flag !== 'out-of-scope') } } : summary;
       const files = workingTreeSource(preview.patch.source); // R9p/R9n: the Run's own mode; the yes writes these exact before/after contents into the files
-      const result = Object.freeze({ target, identity, ...optionalField('binding', preview.binding), ...optionalField('outputDigest', preview.receipt?.digest), ...stat, diffs, ...optionalField('summary', summary), source: checked.observation.source, base: checked.observation.head, proposal: checked.proposal,
+      const result = Object.freeze({ target, identity, ...optionalField('binding', preview.binding), ...optionalField('outputDigest', preview.receipt?.digest), ...stat, diffs, ...optionalField('summary', cardSummary), source: checked.observation.source, base: checked.observation.head, proposal: checked.proposal,
         ...(files ? { workingTree: true as const, changes: patchChangeDigests(patch, 'forward') } : {}),
-        outOfScope: checked.scope.status === 'out-of-scope' ? checked.scope.outOfScope : [], ...permission(config.execution, files), adoptionTargets: Object.freeze(files ? [] : [...config.execution?.adoption.targets ?? []]),
+        ...(inherited?.length && { inherited }), outOfScope: [...outside], ...permission(config.execution, files), adoptionTargets: Object.freeze(files ? [] : [...config.execution?.adoption.targets ?? []]),
         verification: verification ? Object.freeze({ kind: verification.kind, required: verification.required }) : null,
         ...(queue && config.execution?.workTargets?.targets[0] ? { queueTarget: config.execution.workTargets.targets[0].baseRef,
           ...(config.targetQueue.reattempts > 0 ? { reattempt: true as const } : {}) } : {}) });

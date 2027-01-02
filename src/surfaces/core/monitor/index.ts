@@ -7,8 +7,9 @@ export { phaseLabel, renderWorkerTranscript, seconds, type WorkerTranscriptHandl
 export { renderResourceDetail } from './internal/resources.js';
 
 export { renderRunObservation } from './internal/observation.js';
-export { briefQualifiesAcceptance, renderBriefLines } from './internal/brief.js';
+export { authorReviewLines, briefQualifiesAcceptance, renderBriefLines, revisionRequest, revisionText } from './internal/brief.js';
 export { renderGraphSummaryLines } from './internal/graph-summary.js';
+export { agentWorkLines, milestones, workClassText, workLines, validPage, type AgentStatsReader } from './internal/agent-work.js';
 export { exitEvidenceText, quotaWaitText, quotaAskLines, clockText, processExitText, processLabel, notAcceptedLabel, notAcceptedNextStep, blockerDetailText, acceptedLabel, verdictLabel } from './internal/labels.js';
 
 export { renderAcceptanceLine } from './internal/acceptance.js';

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { proposalRunGraph } from './review-plan.js';
 import { workerCliSchema, persistedString, authorityAdmissionSchema, counterSchema, identitySchema, brainPlanCommandSchema, runProposalSchema, runProposalBindingSchema,
   encodeCommandProjection, type RunProposal } from '#domain/index.js';
 import { ErrorRegistry, sha256 } from '#platform/index.js';
@@ -57,7 +58,14 @@ export function parseRunProposalRecord(input: unknown): RunProposalRecord {
     || JSON.stringify(proposalIdentity(r.origin)) !== JSON.stringify(proposalIdentity(r)))) throw ErrorRegistry.createError('RUN_PROPOSAL_CORRUPT');
   const facts = r.approval?.workerCli;
   if (facts) {
+    // A local CLI observation may belong to the extra reviewer sealed with the pending plan.
     const ids = new Set(r.proposal.graph.tasks.map(task => task.id));
+    const agents = r.binding.admission?.agents;
+    if (agents?.some(row => !ids.has(row.taskId))) {
+      try {
+        for (const task of proposalRunGraph(r.proposal.graph, agents).tasks) if (agents.some(row => row.taskId === task.id)) ids.add(task.id);
+      } catch { throw ErrorRegistry.createError('RUN_PROPOSAL_CORRUPT'); }
+    }
     if (!facts.length || facts.some(row => !row.source || !ids.delete(row.taskId))) throw ErrorRegistry.createError('RUN_PROPOSAL_CORRUPT');
   }
   if (r.digest !== runProposalDigest(r.proposal) || r.digest !== r.binding.digest || r.proposal.proposalId !== r.binding.proposalId

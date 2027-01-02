@@ -3,11 +3,15 @@ import { hubRevocationFeedSchema, hubRevocationEntrySchema, signerKeySchema, Hub
 import { AgentCatalogStoreError, FIRST_AGENT_PACKAGE, builtinPackageRevoked, hubFeedKey, hubKeyRevoked, hubInstallSchema, hubSourceSchema, hubRefreshResultSchema, verifyHubRevocationFeed, type CatalogUpstream } from '#engine/index.js';
 import { readBuiltinInstalls } from './builtin-installs.js';
 
-/** SA1: a built-in package's rows leave new selections when this release withdraws its key or version (`revoked`), or the scope's own trust row is no longer active. */
+/** SA1: a built-in package's rows leave new selections when this release withdraws its key or version (`revoked`), or the scope's own trust row is no longer active.
+ * An agent also leaves them when the package's newest installed version no longer holds it ready; the next version that does brings it back as a new revision. */
 export function catalogBuiltinUpstream(db: DatabaseSync, open: (value: unknown) => unknown, scopeId: string, kind: 'agent' | 'skill', id: string, revision: number,
   revokedKeyIds: readonly string[] = [], withdrawn = FIRST_AGENT_PACKAGE.revoked): CatalogUpstream {
-  for (const install of readBuiltinInstalls(db, open, scopeId)) {
+  const installs = readBuiltinInstalls(db, open, scopeId);
+  for (const install of installs) {
     if (!install.items.some(item => item.kind === kind && item.id === id && item.revision === revision)) continue;
+    // Receipts are kept in install order and a package never goes back a version, so its last one is the newest.
+    if (kind === 'agent' && !installs.filter(row => row.packageId === install.packageId).at(-1)!.items.some(item => item.kind === kind && item.id === id)) return 'withdrawn';
     const { keyId } = install.publisher;
     if (builtinPackageRevoked(withdrawn, { keyId, packageId: install.packageId, version: install.version })) return 'revoked';
     const row = db.prepare('SELECT record FROM skill_signer_keys WHERE scope_id=? AND key_id=?').get(scopeId, keyId), signer = row ? signerKeySchema.parse(open(row.record)) : null;

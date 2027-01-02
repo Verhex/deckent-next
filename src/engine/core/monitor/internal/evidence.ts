@@ -21,6 +21,7 @@ export interface MonitorLedgerDispatch {
   readonly patchRecorded?: boolean;
 }
 export interface MonitorLedgerAttempt {
+  readonly secretRefusal?: ResultBrief['secretRefusal'];
   readonly delivery?: import('#engine/core/runs/index.js').RunObservation['attempts'][number]['delivery'];
   readonly signal?: { readonly receivedAt: number | null; readonly freshness: 'fresh' | 'stale' | 'future' | 'unknown' };
   readonly content?: MonitorWorkerContent;
@@ -68,7 +69,7 @@ export interface MonitorLedgerRun {
   readonly previousTranscripts?: readonly Readonly<{ identity: AttemptIdentity; transcript: MonitorWorkerContent['transcript'] }>[];
   readonly delivery?: import('#engine/core/runs/index.js').ResultBrief['runDelivery'];
   /** Internal producer custody, stripped before public projection; malformed/missing identity grants no output access. */
-  readonly deliveryReceipts?: readonly Readonly<{ identity: AttemptIdentity | null; receipt: NonNullable<ResultBrief['runDelivery']> }>[];
+  readonly deliveryReceipts?: readonly Readonly<{ identity: AttemptIdentity | null; superseded?: true; receipt: NonNullable<ResultBrief['runDelivery']> }>[];
   /** False when the output-derived Run outlook lacks authority for every bound producer. */
   readonly deliveryOutputPermitted?: boolean;
 }

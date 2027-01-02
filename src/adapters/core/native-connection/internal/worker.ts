@@ -14,8 +14,8 @@ import { createHash } from 'node:crypto';
 const eventVersion = (kind: string, body: Record<string, unknown>) => kind === 'tool.result' && body['reason'] !== undefined ? 5 : 1;
 type BridgeEvent = Record<string, unknown> & { kind: string };
 // B7 GENERATED REDACTOR BEGIN
-// Canonical source+table sha256: ec9759a04a18b2c4b270ff38720046bc1332741e295985a9347af12f5911373b; scripts/sync-worker-redactor.mjs --check
-const REDACTION_TABLE = {"knownLabel":{"prefix":"‹secret:","suffix":"›","anonymous":"[REDACTED]"},"patterns":[{"id":"provider-token","gate":true,"source":"\\b(?:sk-(?:ant-)?[\\w-]+|gh[pousr]_[\\w]+|github_pat_[\\w]+|AKIA[A-Z0-9]{16}|xox[abp]-[A-Za-z0-9_-]{8,}|npm_[A-Za-z0-9]+|AIza[A-Za-z0-9_-]+)\\b","flags":"g","replacement":"[REDACTED]","streamPreviewSource":"\\b(?:sk-(?:ant-)?[\\w-]*|gh[pousr]_\\w*|github_pat_\\w*|AKIA[A-Z0-9]*|xox[abp]-[A-Za-z0-9_-]*|npm_[A-Za-z0-9]*|AIza[A-Za-z0-9_-]*)$"},{"id":"bearer-token","gate":true,"source":"(Bearer\\s+)[A-Za-z0-9._~+/=-]{16,}","recordSource":"(Bearer\\s+)\\S+","flags":"gi","replacement":"$1[REDACTED]","streamSource":"\\bBearer\\s*$"},{"id":"url-userinfo","gate":true,"source":"(\\b[a-z][a-z0-9+.-]{0,31}://[^\\s/@:|\\x60\\x22<>?#]+:)[^\\s/@|\\x60\\x22<>?#]+(@)","flags":"gi","replacement":"$1[REDACTED]$2","streamPreviewSource":"(\\b[a-z][a-z0-9+.-]{0,31}://[^\\s/@:|\\x60\\x22<>?#]+:)[^\\s/@|\\x60\\x22<>?#]*(@?)$"},{"id":"key-value","gate":false,"source":"((?<![\\w-])(?:[\\w-]*(?:password|passwd|token|secret|api[_-]?key|private[_-]?key)|authorization|cookie)\\s*=\\s*)[^\\s;|&$()\\x60\\x27\\x22<>]+","flags":"gi","replacement":"$1[REDACTED]","streamSource":"(?<![\\w-])(?:[\\w-]*(?:password|passwd|token|secret|api[_-]?key|private[_-]?key)|authorization|cookie)\\s*(?:=\\s*)?$"},{"id":"jwt","gate":true,"source":"((?<![\\w-])(?:(?!\\beyJ)[\\w-])*)\\beyJ[\\w-]+\\.[\\w-]+\\.[\\w-]+\\b","flags":"g","replacement":"$1[REDACTED]","streamPreviewSource":"((?<![\\w-])(?:(?!\\beyJ)[\\w-])*)\\beyJ[\\w-]*(?:\\.[\\w-]*){0,2}$"}],"wrappedValue":{"source":"\\r?\\n[ \\t]*(?=[^\\s,:;\"'\\x60<>}\\]\\\\]+\\r?(?:\\n|$)|[A-Za-z0-9+/_=-]*[0-9+/=]|[A-Z]?[a-z]+[A-Z]|[A-Z]{2}|[A-Za-z]{1,2}(?=\\s|$))[^\\s,:;\"'\\x60<>}\\]\\\\]+(?=$|[\\s,;])","pending":"^(?:\\r|\\r?\\n[ \\t]*)$","continuation":"^(?:[A-Za-z]{1,3}$|.*[+/=]|\\D*\\d\\D*\\d|.*[a-z][A-Z])"},"assignment":{"key":"(?:db[_-]?password|password|passwd|token|api[_-]?key)","literal":"^(?:readonly|str|string|number|boolean|bool|int|float|void|unknown|any|never|object|symbol|bigint|Buffer|null|undefined|true|false|example|placeholder|changeme|your[-_]password(?:[-_]here)?|\\.\\.\\.|\\$[A-Z_][A-Z_0-9]*|\\$\\{[\\w.-]+(?::?-)?\\}|<[^<>]*>)(?:\\[\\])?[;,:}\\])|]*$","expression":"^(?:[\\[{]|(?:await|new)$|(?!.*\\d{4})[a-z_$][\\w$]*(?:\\??\\.[a-z_$][\\w$]*)*(?:\\??\\.?(?:\\(|\\[))|(?!.*\\d{4})[a-z_$][\\w$]*(?:\\??\\.[a-z_$][\\w$]*)+[,;)}\\]]*$)","yamlBlock":"^[|>](?:[+-]?[1-9]?|[1-9][+-])$"},"pem":{"line":"(?:[ \\t]*(?:\\r?\\n|\\\\r\\\\n|\\\\n))[ \\t]*(?:(?:(?:\\d{1,10}(?:[ \\t]{0,8}[|:]|\\t)|[+>#*-]|//|/\\*|\\[[^\\]\\r\\n]{1,80}\\]|\\d{4}-\\d\\d-\\d\\d[T ]\\d\\d:\\d\\d:\\d\\d[.0-9Z:+-]{0,16}|\\d\\d:\\d\\d:\\d\\d[.0-9]{0,9}|(?:TRACE|DEBUG|INFO|WARN|ERROR|FATAL)(?=[ \\t]))(?:[ \\t]{0,16})){0,3}(?:-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----|(?:Proc-Type|DEK-Info|Version|Comment|Hash):[^\\r\\n\\\\]*|[A-Za-z0-9+/]+=*|=[A-Za-z0-9+/]{4})(?:[ \\t]*))?(?=\\r?$|\\r?\\n|\\\\[rn])","longLine":"(?:\\r?\\n|\\\\r\\\\n|\\\\n)[^\\r\\n]*[A-Za-z0-9+/]{32}=*[ \\t]*(?=\\r?$|\\r?\\n|\\\\[rn])","lookahead":16384},"recordPatterns":[{"id":"basic-header","source":"((?<![\\w-])(?:Proxy-)?Authorization[ \\t]*:\\s*Basic\\s+)(?!base64\\b|example\\b)[A-Za-z0-9+/_=-]+","flags":"gi","replacement":"$1[REDACTED]","streamSource":"\\bAuthorization[ \\t]*(?::\\s*(?:B(?:a(?:s(?:ic?)?)?)?\\s*)?)?$","distribution":true,"wrapped":true},{"id":"basic-token","source":"(\\bBasic\\s+)[A-Za-z0-9+/]+={0,2}","flags":"gi","replacement":"$1[REDACTED]","streamSource":"\\b[Bb]asic(?:\\s+[A-Za-z0-9+/=]*)?$","streamPreviewSource":"(\\b[Bb]asic\\s+)[A-Za-z0-9+/]+$","liveOnly":true,"distribution":true},{"id":"private-key-block","source":"-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----","flags":"g","replacement":"[REDACTED]","streamSource":"-----BEGIN [A-Z0-9 \\t-]*\\r?$"},{"id":"password","source":"((?<![\\w.-])(?:db[_-]?password|password|passwd|token|api[_-]?key)[\"']?[ \\t]*:[ \\t]*(?:\\r?\\n[ \\t]*(?![a-z]+[ \\t]))?)(?![\\[{\"'\\x60]|[\\w-]+:(?:\\s|$)|#[ \\t]|[&*][\\w-]+(?=\\\\n|\\r?\\n|$)|\\\\[rn])[^\\s\"'\\x60\\\\]+","flags":"gi","replacement":"$1[REDACTED]","streamSource":"(?<![\\w.-])[\"']?(?:db[_-]?password|password|passwd|token|api[_-]?key)[\"']?[ \\t]*(?::[ \\t]*(?:\\r|\\r?\\n[ \\t]*)?(?:[\"']|[^\\s\"']+(?:[ \\t]+\\S*|\\r?\\n[ \\t]*\\*[ \\t]*\\S*)?)?)?$","distribution":true,"wrapped":true},{"id":"password-double-quoted","source":"((?<![\\w.-])(?:db[_-]?password|password|passwd|token|api[_-]?key)[\"']?[ \\t]*:[ \\t]*(?:\\r?\\n[ \\t]*)?\")(?!(?:\\$\\{[\\w.-]+\\}|<[^<>\\r\\n]*>|\\{\\{[ \\t]*[\\w.-]+[ \\t]*\\}\\}|[ \\t]*|example|\\.\\.\\.|placeholder)\")(?:[^\"\\\\\\r\\n]|\\\\(?:[^\\r\\n]|(?=\\r|\\n|$)))+","flags":"gi","replacement":"$1[REDACTED]","distribution":true,"streamSource":"((?<![\\w.-])(?:db[_-]?password|password|passwd|token|api[_-]?key)[\"']?[ \\t]*:[ \\t]*(?:\\r?\\n[ \\t]*)?\")(?:[^\"\\\\\\r\\n]|\\\\[^\\r\\n])*\"$"},{"id":"password-single-quoted","source":"((?<![\\w.-])(?:db[_-]?password|password|passwd|token|api[_-]?key)[\"']?[ \\t]*:[ \\t]*(?:\\r?\\n[ \\t]*)?')(?!(?:\\$\\{[\\w.-]+\\}|<[^<>\\r\\n]*>|\\{\\{[ \\t]*[\\w.-]+[ \\t]*\\}\\}|[ \\t]*|example|\\.\\.\\.|placeholder)')(?:[^'\\\\\\r\\n]|\\\\(?:[^\\r\\n]|(?=\\r|\\n|$)))+","flags":"gi","replacement":"$1[REDACTED]","distribution":true,"streamSource":"((?<![\\w.-])(?:db[_-]?password|password|passwd|token|api[_-]?key)[\"']?[ \\t]*:[ \\t]*(?:\\r?\\n[ \\t]*)?')(?:[^'\\\\\\r\\n]|\\\\[^\\r\\n])*'$"}],"gatePatterns":[{"id":"private-key-block","source":"-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----","distributionSource":"-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----[ \\t\\r\\n]+(?:[A-Za-z0-9-]+:[^\\r\\n]*[\\r\\n]+)*(?:[A-Za-z0-9+/][ \\t\\r\\n]*){32}","flags":""},{"id":"gitlab-token","source":"\\bglpat-[A-Za-z0-9_-]{20,}","flags":""},{"id":"aws-temporary-key","source":"\\bASIA[A-Z0-9]{16}\\b","flags":""},{"id":"aws-secret-key","source":"aws_?secret_?access_?key[\"']?\\s*[:=]\\s*[\"']?[A-Za-z0-9/+=]{40}(?![A-Za-z0-9/+=])","flags":"i"},{"id":"stripe-key","source":"\\b(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{16,}","flags":""},{"id":"slack-token","source":"\\b(?:xox[a-z]|xapp)-[A-Za-z0-9-]{8,}","flags":""},{"id":"pypi-token","source":"\\bpypi-[A-Za-z0-9_-]{50,}","flags":""},{"id":"azure-account-key","source":"\\b(?:AccountKey|SharedAccessKey)=[A-Za-z0-9+/]{20,}={0,2}","flags":"i"}],"diagnosticPatterns":[{"id":"basic-bearer","source":"\\b(?:Basic|Bearer)\\s+\\S+","flags":"giu","replacement":"[REDACTED]"},{"id":"private-key-block","source":"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[^\\r\\n]*","flags":"gu","replacement":"[REDACTED]"},{"id":"key-value","source":"(?<![\\w-])((?:[\"']?[\\w-]*(?:password|passwd|pwd|token|secret|api[_-]?key|private[_-]?key|credentials?)[\"']?|[\"']?(?:authorization|cookie)[\"']?)\\s*[:=]\\s*)(?:\"(?:[^\"\\\\\\r\\n]|\\\\.?)*(?:\"|$)|'(?:[^'\\\\\\r\\n]|\\\\.?)*(?:'|$)|[^\\s,;}]+)","flags":"gimu","replacement":"$1[REDACTED]"},{"id":"url","source":"\\b[a-z][a-z0-9+.-]*:\\/\\/[^\\s<>\"'`]+","flags":"giu","parts":[{"source":"(\\/\\/)[^/?#]*@","flags":"u","replacement":"$1[REDACTED]@"},{"source":"[?#].*$","flags":"u","replacement":"?[REDACTED]"}]},{"id":"email","source":"(?<![\\p{L}\\p{N}.!#$%&'*+/=?^_`{|}~-])[\\p{L}\\p{N}.!#$%&'*+/=?^_`{|}~-]+@[\\p{L}\\p{N}.-]+","flags":"giu","replacement":"[REDACTED]"},{"id":"long-run","source":"[A-Za-z0-9_+/.=-]{24,}","flags":"gu","replacement":"[REDACTED]"}],"configSecret":{"id":"config-secret","note":"S6 pre-dispatch gate only (redaction ignores it): the key-value vocabulary narrowed to config-like files and non-placeholder literal values. key-value itself stays gate:false (it matches ordinary code).","files":[".env",".env.*","*.json","*.yaml","*.yml","*.toml","*.ini","*.properties","*.conf","*.cfg","*.xml","docker-compose*","*.config"],"keys":["password","passwd","pwd","secret","token","api[_-]?key","private[_-]?key","access[_-]?key","account[_-]?key","shared[_-]?access[_-]?key","credentials?","connection[_-]?string","authorization","cookie"],"assignmentSource":"(?<![\\w.-])[\"']?([\\w.-]*(?:{keys}))[\"']?[ \\t]*[:=](?:[ \\t]*|\\s*(?=[\"']))(?:\"([^\"\\r\\n]*)\"|'([^'\\r\\n]*)'|(\\$\\{\\{[^}\\r\\n]*\\}\\}(?=(?:[ \\t]+#[^\\r\\n]*)?[ \\t]*(?:\\r\\n|\\r|\\n|$))|\\$\\{[^}\\r\\n]*\\}|<[^>\\r\\n]*>|[^\\s\"',;#}\\]<]+))","elementSource":"<(?:[\\w.-]+:)?([\\w.-]*(?:{keys}))(?:\\s[^<>]*)?>([^<\\r\\n]*)</","flags":"gi","placeholders":["^\\$\\{[A-Za-z_][A-Za-z0-9_]*(?::?\\?[^}]*)?\\}$","^\\$\\(?[A-Za-z_][A-Za-z0-9_]*\\)?$","^%[A-Za-z_][A-Za-z0-9_]*%$","^<[^<>]*>$","^\\{\\{[^'\"{}]*\\}\\}$","^\\$\\{\\{[ \\t]*(?:github|secrets|env|vars|inputs|steps|needs|matrix|runner|job|strategy)\\.[A-Za-z0-9_.\\-]+[ \\t]*\\}\\}$","^\\*+$","^[xX]+$","^(?:changeme|change[_-]?me|change[_-]?it|example|dummy|redacted|placeholder|null|none|nil|true|false|todo|tbd|fixme|secret|password|your[_-][\\w-]*|xxx[\\w-]*|\\.\\.\\.)$"],"minValueLength":6,"envDefaultSource":"^\\$\\{[A-Za-z_][A-Za-z0-9_]*:?[-=](.*)\\}$"}};
+// Canonical source+table sha256: bfe5055fdfadf5228b446e864e1b4e359ee11b73ccc748f142f9ceff6bb55b4d; scripts/sync-worker-redactor.mjs --check
+const REDACTION_TABLE = {"knownLabel":{"prefix":"‹secret:","suffix":"›","anonymous":"[REDACTED]"},"patterns":[{"id":"provider-token","locale":"sk-[A-Z]{2}(?![\\w-])","work":"(?:\\b|(?<=\\\\[nrt]))(?:sk-(?:ant-)?[\\w-]{32,}|ghs_[A-Za-z0-9]+_eyJ[\\w-]+\\.[\\w-]+\\.[\\w-]+|gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{82,}|AKIA(?!IOSFODNN7EXAMPLE)[A-Z0-9]{16}|xox[abp]-[A-Za-z0-9_-]{20,}|npm_[A-Za-z0-9]{36,}|AIza[A-Za-z0-9_-]{35})(?!\\w)","gate":true,"source":"\\b(?:sk-(?:ant-)?[\\w-]+|ghs_[A-Za-z0-9]+_eyJ[\\w-]+\\.[\\w-]+\\.[\\w-]+|gh[pousr]_[\\w]+|github_pat_[\\w]+|AKIA[A-Z0-9]{16}|xox[abp]-[A-Za-z0-9_-]{8,}|npm_[A-Za-z0-9]+|AIza[A-Za-z0-9_-]+)\\b","flags":"g","replacement":"[REDACTED]","streamPreviewSource":"\\b(?:sk-(?:ant-)?[\\w-]*|ghs_[A-Za-z0-9]+_eyJ[\\w.-]*|gh[pousr]_\\w*|github_pat_\\w*|AKIA[A-Z0-9]*|xox[abp]-[A-Za-z0-9_-]*|npm_[A-Za-z0-9]*|AIza[A-Za-z0-9_-]*)$"},{"id":"provider-access-token","work":true,"gate":true,"source":"(?:(?<![\\w-])|(?<=\\\\[nrt]))(?:hf_[A-Za-z0-9]{34}|glsa_[A-Za-z0-9]{32}_[0-9a-f]{8}|glc_eyJvIjoi[A-Za-z0-9+/]{80,220}={0,2}(?![+/=])|GR1348941[\\w-]{20}|t[1-3]_(?![a-z0-9_-]{20}|[A-Z0-9_-]{20}|(?:[a-z]{2,19}[_-]?)?(?:[A-Z][a-z]{2,19}[_-]?){1,7}(?![\\w-]))[1-9a-km-zA-HJ-NP-Z_-]{20}|(?:[A-Za-z0-9]{1,20}-)?(?:(?:gl(?:dt|rtr?|agent|wt)-[\\w-]{27,300}|gl(?:rct|hcat)-[\\w-]{23,300})\\.[0-9a-z]{2}\\.[0-9a-z]{9}|glft-[0-9a-f]{64}-[0-9]{1,20}|gl(?:cbt|jsrt|sat|iamat)-eyJ[\\w-]{10,1000}\\.eyJ[\\w-]{10,1000}\\.[\\w-]{20,1000}|gliam(?:rt|ac)-[\\w-]{43}\\.[\\w-]{43}|glptt-[\\w-]{40}|(?:gl(?:dt|ptt|rct|ffct|soat|ft)-|glrtr?-(?:t[1-3]_)?(?![a-z0-9_-]{20}|[A-Z0-9_-]{20}|(?:[a-z]{2,19}[_-]?)?(?:[A-Z][a-z]{2,19}[_-]?){1,7}(?![\\w-])))[\\w-]{20}|glcbt-[A-Za-z0-9]{1,5}_[\\w-]{20}|gloas-[\\w-]{64}|glagent-[\\w-]{50}|glimt-[0-9a-z]{20,25}))(?!\\w)","flags":"g","replacement":"[REDACTED]","streamPreviewSource":"(?:(?<![\\w-])|(?<=\\\\[nrt]))(?:hf_[A-Za-z0-9]{1,33}|glsa_[A-Za-z0-9]{0,32}(?:_[0-9a-f]{0,7})?|glc_[A-Za-z0-9+/]{1,228}={0,2}|GR1348941[\\w-]{1,19}|t[1-3]_[1-9a-km-zA-HJ-NP-Z_-]{1,19}|(?:[A-Za-z0-9]{1,20}-)?gl(?:dt|rtr?|agent|wt|rct|hcat|ptt|ffct|soat|ft|oas|imt|iamrt|iamac|cbt|jsrt|sat|iamat)-[\\w-]{1,1003}(?:\\.[\\w-]{0,1003}){0,2})$","liveOnly":true},{"id":"gitlab-access-token","work":true,"gate":false,"note":"The broader gitlab-token gate already covers these values. Keep its finding id and report it once.","source":"(?:(?<![\\w-])|(?<=\\\\[nrt]))(?:[A-Za-z0-9](?!(?<=\\\\[nrt])[A-Za-z0-9])[\\w-]{0,19}[-_])?(?!(?<=_)glpat-(?:[a-z_-]{20}|[A-Z_-]{20})(?!\\w))glpat-(?:[\\w-]{27,300}\\.(?:[0-9a-z]{2}\\.)?[0-9a-z]{9}|[\\w-]{20})(?!\\w)","flags":"g","replacement":"[REDACTED]","streamPreviewSource":"(?:(?<![\\w-])|(?<=\\\\[nrt]))(?:[A-Za-z0-9](?!(?<=\\\\[nrt])[A-Za-z0-9])[\\w-]{0,19}[-_])?glpat-[\\w-]{1,300}(?:\\.[0-9a-z]{0,9}(?:\\.[0-9a-z]{0,8})?)?$","liveOnly":true},{"id":"bearer-token","work":true,"gate":true,"source":"(Bearer\\s+)[A-Za-z0-9._~+/=-]{16,}","recordSource":"(Bearer\\s+)\\S+","flags":"gi","replacement":"$1[REDACTED]","streamSource":"\\bBearer\\s*$"},{"id":"url-userinfo","work":"(\\b[a-z][a-z0-9+.-]{0,31}://[^\\s/@:|\\x60\\x22<>?#]+:)(?!(?:password|passwd|change[_-]?(?:me|it)|example|dummy|placeholder|your[_-]?password(?:[_-]?here)?|secret|redacted|\\[REDACTED\\]|x{3,}|\\*+|\\$\\{[\\w.-]+\\}|\\$[a-z_]\\w*)@)[^\\s/@|\\x60\\x22<>?#]+(@)","gate":true,"source":"(\\b[a-z][a-z0-9+.-]{0,31}://[^\\s/@:|\\x60\\x22<>?#]+:)[^\\s/@|\\x60\\x22<>?#]+(@)","flags":"gi","replacement":"$1[REDACTED]$2","streamPreviewSource":"(\\b[a-z][a-z0-9+.-]{0,31}://[^\\s/@:|\\x60\\x22<>?#]+:)[^\\s/@|\\x60\\x22<>?#]*(@?)$"},{"id":"key-value","work":false,"gate":false,"source":"((?<![\\w-])(?:[\\w-]*(?:password|passwd|token|secret|api[_-]?key|private[_-]?key)|authorization|cookie)\\s*=\\s*)[^\\s;|&$()\\x60\\x27\\x22<>]+","flags":"gi","replacement":"$1[REDACTED]","streamSource":"(?<![\\w-])(?:[\\w-]*(?:password|passwd|token|secret|api[_-]?key|private[_-]?key)|authorization|cookie)\\s*(?:=\\s*)?$"},{"id":"jwt","work":true,"gate":true,"note":"Check for both dots before walking the prefix. Long base64 images otherwise exhaust the regex stack.","source":"((?<![\\w-])(?=[\\w-]*\\.[\\w-]+\\.)(?:(?!\\beyJ)[\\w-])*)\\beyJ[\\w-]+\\.[\\w-]+\\.[\\w-]+\\b","flags":"g","replacement":"$1[REDACTED]","streamPreviewSource":"((?<![\\w-])(?:(?!\\beyJ)[\\w-])*)\\beyJ[\\w-]*(?:\\.[\\w-]*){0,2}$"}],"wrappedValue":{"source":"\\r?\\n[ \\t]*(?=[^\\s,:;\"'\\x60<>}\\]\\\\]+\\r?(?:\\n|$)|[A-Za-z0-9+/_=-]*[0-9+/=]|[A-Z]?[a-z]+[A-Z]|[A-Z]{2}|[A-Za-z]{1,2}(?=\\s|$))[^\\s,:;\"'\\x60<>}\\]\\\\]+(?=$|[\\s,;])","pending":"^(?:\\r|\\r?\\n[ \\t]*)$","continuation":"^(?:[A-Za-z]{1,3}$|.*[+/=]|\\D*\\d\\D*\\d|.*[a-z][A-Z])"},"assignment":{"key":"(?:db[_-]?password|password|passwd|token|api[_-]?key)","literal":"^(?:readonly|str|string|number|boolean|bool|int|float|void|unknown|any|never|object|symbol|bigint|Buffer|null|undefined|true|false|example|placeholder|changeme|your[-_]password(?:[-_]here)?|\\.\\.\\.|\\$[A-Z_][A-Z_0-9]*|\\$\\{[\\w.-]+(?::?-)?\\}|<[^<>]*>)(?:\\[\\])?[;,:}\\])|]*$","expression":"^(?:[\\[{]|(?:await|new)$|(?!.*\\d{4})[a-z_$][\\w$]*(?:\\??\\.[a-z_$][\\w$]*)*(?:\\??\\.?(?:\\(|\\[))|(?!.*\\d{4})[a-z_$][\\w$]*(?:\\??\\.[a-z_$][\\w$]*)+[,;)}\\]]*$)","yamlBlock":"^[|>](?:[+-]?[1-9]?|[1-9][+-])$"},"pem":{"line":"(?:[ \\t]*(?:\\r?\\n|\\\\r\\\\n|\\\\n))[ \\t]*(?:(?:(?:\\d{1,10}(?:[ \\t]{0,8}[|:]|\\t)|[+>#*-]|//|/\\*|\\[[^\\]\\r\\n]{1,80}\\]|\\d{4}-\\d\\d-\\d\\d[T ]\\d\\d:\\d\\d:\\d\\d[.0-9Z:+-]{0,16}|\\d\\d:\\d\\d:\\d\\d[.0-9]{0,9}|(?:TRACE|DEBUG|INFO|WARN|ERROR|FATAL)(?=[ \\t]))(?:[ \\t]{0,16})){0,3}(?:-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----|(?:Proc-Type|DEK-Info|Version|Comment|Hash):[^\\r\\n\\\\]*|[A-Za-z0-9+/]+=*|=[A-Za-z0-9+/]{4})(?:[ \\t]*))?(?=\\r?$|\\r?\\n|\\\\[rn])","longLine":"(?:\\r?\\n|\\\\r\\\\n|\\\\n)[^\\r\\n]*[A-Za-z0-9+/]{32}=*[ \\t]*(?=\\r?$|\\r?\\n|\\\\[rn])","lookahead":16384},"recordPatterns":[{"id":"basic-header","source":"((?<![\\w-])(?:Proxy-)?Authorization[ \\t]*:\\s*Basic\\s+)(?!base64\\b|example\\b)[A-Za-z0-9+/_=-]+","flags":"gi","replacement":"$1[REDACTED]","streamSource":"\\bAuthorization[ \\t]*(?::\\s*(?:B(?:a(?:s(?:ic?)?)?)?\\s*)?)?$","distribution":true,"wrapped":true},{"id":"basic-token","source":"(\\bBasic\\s+)[A-Za-z0-9+/]+={0,2}","flags":"gi","replacement":"$1[REDACTED]","streamSource":"\\b[Bb]asic(?:\\s+[A-Za-z0-9+/=]*)?$","streamPreviewSource":"(\\b[Bb]asic\\s+)[A-Za-z0-9+/]+$","liveOnly":true,"distribution":true},{"id":"private-key-block","source":"-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----","flags":"g","replacement":"[REDACTED]","streamSource":"-----BEGIN [A-Z0-9 \\t-]*\\r?$"},{"id":"password","source":"((?<![\\w.-])(?:db[_-]?password|password|passwd|token|api[_-]?key)[\"']?[ \\t]*:[ \\t]*(?:\\r?\\n[ \\t]*(?![a-z]+[ \\t]))?)(?![\\[{\"'\\x60]|[\\w-]+:(?:\\s|$)|#[ \\t]|[&*][\\w-]+(?=\\\\n|\\r?\\n|$)|\\\\[rn])[^\\s\"'\\x60\\\\]+","flags":"gi","replacement":"$1[REDACTED]","streamSource":"(?<![\\w.-])[\"']?(?:db[_-]?password|password|passwd|token|api[_-]?key)[\"']?[ \\t]*(?::[ \\t]*(?:\\r|\\r?\\n[ \\t]*)?(?:[\"']|[^\\s\"']+(?:[ \\t]+\\S*|\\r?\\n[ \\t]*\\*[ \\t]*\\S*)?)?)?$","distribution":true,"wrapped":true},{"id":"password-double-quoted","source":"((?<![\\w.-])(?:db[_-]?password|password|passwd|token|api[_-]?key)[\"']?[ \\t]*:[ \\t]*(?:\\r?\\n[ \\t]*)?\")(?!(?:\\$\\{[\\w.-]+\\}|<[^<>\\r\\n]*>|\\{\\{[ \\t]*[\\w.-]+[ \\t]*\\}\\}|[ \\t]*|example|\\.\\.\\.|placeholder)\")(?:[^\"\\\\\\r\\n]|\\\\(?:[^\\r\\n]|(?=\\r|\\n|$)))+","flags":"gi","replacement":"$1[REDACTED]","distribution":true,"streamSource":"((?<![\\w.-])(?:db[_-]?password|password|passwd|token|api[_-]?key)[\"']?[ \\t]*:[ \\t]*(?:\\r?\\n[ \\t]*)?\")(?:[^\"\\\\\\r\\n]|\\\\[^\\r\\n])*\"$"},{"id":"password-single-quoted","source":"((?<![\\w.-])(?:db[_-]?password|password|passwd|token|api[_-]?key)[\"']?[ \\t]*:[ \\t]*(?:\\r?\\n[ \\t]*)?')(?!(?:\\$\\{[\\w.-]+\\}|<[^<>\\r\\n]*>|\\{\\{[ \\t]*[\\w.-]+[ \\t]*\\}\\}|[ \\t]*|example|\\.\\.\\.|placeholder)')(?:[^'\\\\\\r\\n]|\\\\(?:[^\\r\\n]|(?=\\r|\\n|$)))+","flags":"gi","replacement":"$1[REDACTED]","distribution":true,"streamSource":"((?<![\\w.-])(?:db[_-]?password|password|passwd|token|api[_-]?key)[\"']?[ \\t]*:[ \\t]*(?:\\r?\\n[ \\t]*)?')(?:[^'\\\\\\r\\n]|\\\\[^\\r\\n])*'$"}],"gatePatterns":[{"id":"private-key-block","work":"-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----(?=([ \\t]*(?:(?:\\r?\\n|\\\\r\\\\n|\\\\n)[ \\t]*)?(?:(?:Proc-Type|DEK-Info|Version|Comment|Hash):[^\\r\\n\\\\]*(?:\\r?\\n|\\\\r\\\\n|\\\\n)[ \\t]*)*(?:\\r?\\n|\\\\r\\\\n|\\\\n)?[A-Za-z0-9+/]{16,}))","source":"-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----","distributionSource":"-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----[ \\t\\r\\n]+(?:[A-Za-z0-9-]+:[^\\r\\n]*[\\r\\n]+)*(?:[A-Za-z0-9+/][ \\t\\r\\n]*){32}","flags":""},{"id":"gitlab-token","work":false,"source":"(?:\\b|(?<=_|\\\\[nrt]))(?!(?<=_)glpat-(?:[a-z_-]{20}|[A-Z_-]{20})(?!\\w))glpat-[\\w-]{20,}","flags":""},{"id":"aws-temporary-key","work":true,"source":"\\bASIA[A-Z0-9]{16}\\b","flags":""},{"id":"aws-secret-key","work":true,"source":"aws_?secret_?access_?key[\"']?\\s*[:=]\\s*[\"']?[A-Za-z0-9/+=]{40}(?![A-Za-z0-9/+=])","flags":"i"},{"id":"stripe-key","work":true,"source":"\\b(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{16,}","flags":""},{"id":"slack-token","work":"\\b(?:xox[a-z]|xapp)-[A-Za-z0-9-]{20,}","source":"\\b(?:xox[a-z]|xapp)-[A-Za-z0-9-]{8,}","flags":""},{"id":"pypi-token","work":true,"source":"\\bpypi-[A-Za-z0-9_-]{50,}","flags":""},{"id":"azure-account-key","work":true,"source":"\\b(?:AccountKey|SharedAccessKey)=[A-Za-z0-9+/]{20,}={0,2}","flags":"i"}],"diagnosticPatterns":[{"id":"basic-bearer","source":"\\b(?:Basic|Bearer)\\s+\\S+","flags":"giu","replacement":"[REDACTED]"},{"id":"private-key-block","source":"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[^\\r\\n]*","flags":"gu","replacement":"[REDACTED]"},{"id":"key-value","source":"(?<![\\w-])((?:[\"']?[\\w-]*(?:password|passwd|pwd|token|secret|api[_-]?key|private[_-]?key|credentials?)[\"']?|[\"']?(?:authorization|cookie)[\"']?)\\s*[:=]\\s*)(?:\"(?:[^\"\\\\\\r\\n]|\\\\.?)*(?:\"|$)|'(?:[^'\\\\\\r\\n]|\\\\.?)*(?:'|$)|[^\\s,;}]+)","flags":"gimu","replacement":"$1[REDACTED]"},{"id":"url","source":"\\b[a-z][a-z0-9+.-]*:\\/\\/[^\\s<>\"'`]+","flags":"giu","parts":[{"source":"(\\/\\/)[^/?#]*@","flags":"u","replacement":"$1[REDACTED]@"},{"source":"[?#].*$","flags":"u","replacement":"?[REDACTED]"}]},{"id":"email","source":"(?<![\\p{L}\\p{N}.!#$%&'*+/=?^_`{|}~-])[\\p{L}\\p{N}.!#$%&'*+/=?^_`{|}~-]+@[\\p{L}\\p{N}.-]+","flags":"giu","replacement":"[REDACTED]"},{"id":"long-run","source":"[A-Za-z0-9_+/.=-]{24,}","flags":"gu","replacement":"[REDACTED]"}],"configSecret":{"id":"config-secret","note":"S6 pre-dispatch gate only (redaction ignores it): the key-value vocabulary narrowed to config-like files and non-placeholder literal values. key-value itself stays gate:false (it matches ordinary code).","files":[".env",".env.*","*.json","*.yaml","*.yml","*.toml","*.ini","*.properties","*.conf","*.cfg","*.xml","docker-compose*","*.config"],"keys":["password","passwd","pwd","secret","token","api[_-]?key","private[_-]?key","access[_-]?key","account[_-]?key","shared[_-]?access[_-]?key","credentials?","connection[_-]?string","authorization","cookie"],"assignmentSource":"(?<![\\w.-])[\"']?([\\w.-]*(?:{keys}))[\"']?[ \\t]*[:=](?:[ \\t]*|\\s*(?=[\"']))(?:\"([^\"\\r\\n]*)\"|'([^'\\r\\n]*)'|(\\$\\{\\{[^}\\r\\n]*\\}\\}(?=(?:[ \\t]+#[^\\r\\n]*)?[ \\t]*(?:\\r\\n|\\r|\\n|$))|\\$\\{[^}\\r\\n]*\\}|<[^>\\r\\n]*>|[^\\s\"',;#}\\]<]+))","elementSource":"<(?:[\\w.-]+:)?([\\w.-]*(?:{keys}))(?:\\s[^<>]*)?>([^<\\r\\n]*)</","flags":"gi","placeholders":["^\\$\\{[A-Za-z_][A-Za-z0-9_]*(?::?\\?[^}]*)?\\}$","^\\$\\(?[A-Za-z_][A-Za-z0-9_]*\\)?$","^%[A-Za-z_][A-Za-z0-9_]*%$","^<[^<>]*>$","^\\{\\{[^'\"{}]*\\}\\}$","^\\$\\{\\{[ \\t]*(?:github|secrets|env|vars|inputs|steps|needs|matrix|runner|job|strategy)\\.[A-Za-z0-9_.\\-]+[ \\t]*\\}\\}$","^\\*+$","^[xX]+$","^(?:changeme|change[_-]?me|change[_-]?it|example|dummy|redacted|placeholder|null|none|nil|true|false|todo|tbd|fixme|secret|password|your[_-][\\w-]*|xxx[\\w-]*|\\.\\.\\.)$"],"minValueLength":6,"envDefaultSource":"^\\$\\{[A-Za-z_][A-Za-z0-9_]*:?[-=](.*)\\}$"}};
 
 /** @deprecated No importer in Core; barrel name kept for one release (Tur 2 Q17). */ export interface NamedKnownSecret { readonly name: string | null; readonly value: string }
 export interface RedactionMatch { readonly kind: string; readonly count: number }
@@ -34,6 +34,8 @@ export interface KnownSecretSnapshot {
 }
 const label = (name: string | null) => name === null ? REDACTION_TABLE.knownLabel.anonymous : REDACTION_TABLE.knownLabel.prefix + name + REDACTION_TABLE.knownLabel.suffix;
 const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+export const invisibleSeparator = /[\u200B-\u200D\u2060\uFEFF\u202A-\u202E\u2066-\u2069]/u;
+const separators = new RegExp(invisibleSeparator.source, 'gu');
 /** Every exact UTF-16 start is covered; longest value wins at the same start, duplicate values use the first canonical name. */
 export function snapshotKnownSecrets(input: readonly NamedKnownSecret[]): KnownSecretSnapshot {
   if (input.some(entry => entry.name !== null && !/^[A-Z_][A-Z0-9_]{0,127}$/.test(entry.name))) throw new Error('REDACTION_KNOWN_NAME_INVALID');
@@ -42,25 +44,30 @@ export function snapshotKnownSecrets(input: readonly NamedKnownSecret[]): KnownS
   const names = new Map<string, string | null>();
   for (const entry of entries) if (!names.has(entry.value)) names.set(entry.value, entry.name);
   const source = [...names.keys()].map(escape).join('|'), sourcePattern = new RegExp(`(?=(${source}))`, 'g');
-  const spans = (text: string): readonly KnownSecretSpan[] => Object.freeze(source ? [...text.matchAll(sourcePattern)]
+  const exactSpans = (text: string): readonly KnownSecretSpan[] => Object.freeze(source ? [...text.matchAll(sourcePattern)]
     .map(match => Object.freeze({ start: match.index, end: match.index + match[1]!.length, label: label(names.get(match[1]!) ?? null) })) : []);
-  // RECORD also covers a known value deliberately line-wrapped by its producer. DECISION still uses exact source bytes.
-  const foldLines = (text: string) => {
+  // Search a folded copy only. Project matches back to the original UTF-16 range, including all interior separators.
+  const fold = (text: string, lines: boolean) => {
     const offsets: number[] = [];
-    for (let at = 0; at < text.length; at++) if (text[at] !== '\n' && !(text[at] === '\r' && text[at + 1] === '\n')) offsets.push(at);
-    return { text: text.replace(/\r?\n/g, ''), offsets };
+    for (let at = 0; at < text.length; at++) {
+      if (lines ? text[at] === '\n' || text[at] === '\r' && text[at + 1] === '\n' : invisibleSeparator.test(text[at]!)) continue;
+      offsets.push(at);
+    }
+    return { text: text.replace(lines ? /\r?\n/g : separators, ''), offsets };
   };
-  const lineSpans = (text: string): readonly KnownSecretSpan[] => {
-    if (!source || !text.includes('\n')) return [];
-    const flat = foldLines(text);
-    return spans(flat.text).flatMap(span => {
+  const foldedSpans = (text: string, lines: boolean): readonly KnownSecretSpan[] => {
+    const flat = fold(text, lines);
+    return (lines ? spans : exactSpans)(flat.text).flatMap(span => {
       const start = flat.offsets[span.start]!, end = flat.offsets[span.end - 1]! + 1;
       return end - start > span.end - span.start ? [Object.freeze({ ...span, start, end })] : [];
     });
   };
+  const order = (a: KnownSecretSpan, b: KnownSecretSpan) => a.start - b.start || b.end - a.end;
+  const spans = (text: string): readonly KnownSecretSpan[] => !source || !invisibleSeparator.test(text) ? exactSpans(text)
+    : Object.freeze([...exactSpans(text), ...foldedSpans(text, false)].sort(order));
   const recordSource = [...new Set([...names.values()].filter(name => name !== null).map(label))].map(escape).join('|'), recordPattern = new RegExp(`(?=(${recordSource}))`, 'g');
   const recordSpans = (text: string): readonly KnownSecretSpan[] => {
-    const raw = [...spans(text), ...lineSpans(text)].sort((a, b) => a.start - b.start || b.end - a.end), records: KnownSecretSpan[] = [];
+    const raw = [...spans(text), ...(source && text.includes('\n') ? foldedSpans(text, true) : [])].sort(order), records: KnownSecretSpan[] = [];
     let rawIndex = 0, rawEnd = 0;
     if (recordSource) for (const match of text.matchAll(recordPattern)) {
       const start = match.index, end = start + match[1]!.length;
@@ -79,20 +86,24 @@ export function snapshotKnownSecrets(input: readonly NamedKnownSecret[]): KnownS
   };
   const pendingStart = (text: string): number => {
     if (!source) return text.length;
-    const exact = suffixStart(text);
+    let exact = suffixStart(text);
+    if (invisibleSeparator.test(text)) {
+      const flat = fold(text, false), start = pendingStart(flat.text);
+      if (start < flat.text.length) exact = Math.min(exact, flat.offsets[start]!);
+    }
     // A trailing CR may be the first byte of a CRLF split across deltas; it cannot release a known prefix.
     if (text.endsWith('\r')) {
       const candidate = text.replace(/\r+$/g, ''), before = pendingStart(candidate);
       return Math.min(exact, before < candidate.length ? before : text.length);
     }
     if (!text.includes('\n')) return exact;
-    const flat = foldLines(text), start = suffixStart(flat.text);
+    const flat = fold(text, true), start = suffixStart(flat.text);
     return Math.min(exact, start < flat.text.length ? flat.offsets[start]! : text.length);
   };
   const remaining = (prefix: string) => {
-    const flat = prefix.replace(/\r?\n|\r+$/g, '');
+    const flat = prefix.replace(separators, '').replace(/\r?\n|\r+$/g, '');
     for (const value of names.keys()) if (value.startsWith(prefix) || flat && value.startsWith(flat)) {
-      return value.replace(/\r?\n/g, '').length - flat.length;
+      return value.replace(separators, '').replace(/\r?\n/g, '').length - flat.length;
     }
     return 0;
   };
@@ -146,7 +157,13 @@ const at = (pattern: RegExp, text: string, offset: number) => {
   return pattern.exec(text)?.[0].length ?? 0;
 };
 const inlineBody = /[A-Za-z0-9+/]+=*/y;
-type RecordMode = boolean | 'diagnostic';
+const workDisplay = Symbol('accepted work');
+type RecordMode = boolean | 'diagnostic' | typeof workDisplay;
+const localeCode = new RegExp(REDACTION_PATTERNS.find(row => row.locale)!.locale!, 'y');
+/** Human work display only. Preserve all other record coverage, including overlapping known values. */
+export function displayWorkText(text: string, known: KnownSecretSnapshot = EMPTY_KNOWN_SECRETS): string {
+  return hasSecret(text, known, 'work') ? REDACTION_TABLE.knownLabel.anonymous : redactForRecord(text, known, workDisplay);
+}
 export function privateKeyEnd(text: string, start: number, marker: string, mode: RecordMode | 'body') {
   let end = start + marker.length;
   const close = marker.replace('BEGIN', 'END');
@@ -219,6 +236,8 @@ export function* recordMatches(text: string, rule: typeof RECORD[number], mode: 
     const prefix = row.replacement.startsWith('$1') ? match[1]!.length : 0;
     const start = match.index + prefix, value = match[0].slice(prefix);
     let end = match.index + match[0].length, mask = true;
+    if (mode === workDisplay && (row.id === 'provider-token' && at(localeCode, text, start) === value.length
+      || row.id === 'key-value' && /^secret[ \t]*=[ \t]*(?:true|false|null)$/iu.test(match[0]))) continue;
     if (row.id === 'private-key-block') {
       const stop = privateKeyEnd(text, start, value, mode);
       mask = stop > start;
@@ -276,6 +295,44 @@ export function redactJsonFields(input: unknown, project: (text: string) => stri
     .map(([name, value]) => [project(name), redactJsonFields(value, project, name)]));
   return input;
 }
+/** Already validated JSON. Walk string delimiters without a regex backtracking frame per character or escape. */
+function* jsonTokens(text: string) {
+  const token = /["{}[\]]|[-+.\w]+/gu, delimiter = /["\\]/gu;
+  for (let match; (match = token.exec(text));) {
+    if (match[0] === '"') {
+      delimiter.lastIndex = token.lastIndex;
+      while (delimiter.test(text) && text[delimiter.lastIndex - 1] === '\\') delimiter.lastIndex++;
+      token.lastIndex = delimiter.lastIndex;
+    }
+    yield { lexeme: text.slice(match.index, token.lastIndex), offset: match.index };
+  }
+}
+/** Project JSON string values in place. Preserve whitespace, keys, duplicate members and all unchanged evidence bytes. */
+export function projectJsonStrings(text: string, project: (value: string, field: string, parent: string) => string): string {
+  const arrays: string[] = [], parents: string[] = [];
+  let field = '', output = '', cursor = 0;
+  for (const { lexeme, offset } of jsonTokens(text)) {
+    if (lexeme === '[' || lexeme === '{') { parents.push(field); arrays.push(lexeme === '[' ? field : ''); }
+    else if (lexeme === ']' || lexeme === '}') { parents.pop(); arrays.pop(); }
+    else if (lexeme.startsWith('"')) {
+      const value = JSON.parse(lexeme) as string;
+      if (/^\s*:/u.test(text.slice(offset + lexeme.length))) { field = value; continue; }
+      const safe = project(value, field, parents.at(-1) ?? '');
+      if (safe !== value) {
+        output += text.slice(cursor, offset) + JSON.stringify(safe);
+        cursor = offset + lexeme.length;
+      }
+    }
+    field = arrays.at(-1) ?? '';
+  }
+  return output + text.slice(cursor);
+}
+/** Raw scanning already sees unescaped strings. Decode the others individually, including keys and duplicate fields, without recursion. */
+export function* escapedJsonFields(text: string): Generator<string> {
+  if (!text.includes('\\') || !/^\s*[[{"]/u.test(text)) return;
+  try { JSON.parse(text); } catch { return; }
+  for (const { lexeme } of jsonTokens(text)) if (lexeme.includes('\\')) yield JSON.parse(lexeme) as string;
+}
 /** A file or tool text may itself be JSON. Keep formatting, escapes and duplicate keys outside changed scalars. */
 export function redactForRecord(text: string, known: KnownSecretSnapshot = EMPTY_KNOWN_SECRETS, mode: RecordMode = false): string {
   if (/^\s*[[{"]/u.test(text) && /[\]}"]\s*$/u.test(text)) {
@@ -285,7 +342,7 @@ export function redactForRecord(text: string, known: KnownSecretSnapshot = EMPTY
     const arrays: string[] = [];
     let field = '';
     const project = (part: string) => redactForRecord(part, known, mode);
-    return text.replace(/"(?:[^"\\]|\\.)*"|[{}[\]]|[-+.\w]+/gu, (token: string, offset: number) => {
+    const replace = (token: string, offset: number) => {
       if (token === '[' || token === '{') {
         arrays.push(token === '[' ? field : '');
         field = arrays.at(-1)!;
@@ -308,7 +365,15 @@ export function redactForRecord(text: string, known: KnownSecretSnapshot = EMPTY
       const safe = key ? project(value) : maskField(field, value, project);
       field = key ? value : arrays.at(-1) ?? '';
       return safe === value ? token : JSON.stringify(safe);
-    });
+    };
+    let output = '', cursor = 0;
+    for (const { lexeme, offset } of jsonTokens(text)) {
+      const safe = replace(lexeme, offset);
+      if (safe === lexeme) continue;
+      output += text.slice(cursor, offset) + safe;
+      cursor = offset + lexeme.length;
+    }
+    return output + text.slice(cursor);
   }
   const result = redactPlain(text, known, mode);
   return result !== text && /^\s*-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?\s*$/u.test(text) ? JSON.stringify(result) : result;
@@ -322,6 +387,9 @@ export function redactPlain(text: string, known: KnownSecretSnapshot, mode: Reco
   for (const rule of RECORD) for (const { start, end, mask, suffix } of recordMatches(text, rule, mode)) {
     if (mask) spans.push({ start, end: end - suffix, labels: [] });
   }
+  return replaceSpans(text, spans, elements);
+}
+function replaceSpans(text: string, spans: { start: number; end: number; labels: string[] }[], elements?: readonly KnownSecretSpan[]) {
   spans.sort((a, b) => a.start - b.start || b.end - a.end);
   const merged: typeof spans = [];
   for (const span of spans) {
@@ -346,13 +414,61 @@ export function redactForDecision(text: string, known: KnownSecretSnapshot = EMP
   const result = known.apply(text, part => part);
   return Object.freeze({ text: result.text, knownMatches: result.matches, patternMatches: patterns(text) });
 }
-export function hasSecret(text: string, known: KnownSecretSnapshot = EMPTY_KNOWN_SECRETS): boolean {
-  return known.apply(text, part => part).matches > 0 || COMPILED.some(row => row.test.test(text));
+/** Work uses only opted-in rows. A string narrows that row without changing record, Hub or file checks. */
+export const WORK_TEXT_PATTERNS = Object.freeze([...REDACTION_PATTERNS, ...REDACTION_GATE_PATTERNS].filter(row => row.work)
+  .map(row => Object.freeze({ id: row.id, source: typeof row.work === 'string' ? row.work : row.source, flags: row.flags.replace('g', ''),
+    replacement: 'replacement' in row ? row.replacement : REDACTION_TABLE.knownLabel.anonymous })));
+const WORK = WORK_TEXT_PATTERNS.map(row => ({ ...row, test: new RegExp(row.source, row.flags), matches: new RegExp(row.source, row.flags + 'g') }));
+/** Mask text a model wrote before it is stored or handed on: known values first (never naming a configuration entry), then the whole record mask,
+ * so an assignment hides its complete value, then the longer work rows. A stored note is never masked less than any other record. */
+export function redactWorkText(raw: string, known: KnownSecretSnapshot = EMPTY_KNOWN_SECRETS): string {
+  const text = redactForRecord(replaceSpans(raw, known.recordSpans(raw).map(({ start, end }) => ({ start, end, labels: [] }))), known);
+  const spans: { start: number; end: number; labels: string[] }[] = [];
+  for (const rule of WORK) for (const match of text.matchAll(rule.matches)) {
+    const start = match.index + (rule.replacement.startsWith('$1') ? match[1]!.length : 0);
+    const end = rule.id === 'private-key-block' ? Math.max(privateKeyEnd(text, start, match[0], false), start + match[0].length + match[1]!.length)
+      : match.index + match[0].length - (rule.replacement.endsWith('$2') ? match[2]!.length : 0);
+    spans.push({ start, end, labels: [] });
+  }
+  if (text.includes('\\') && /^\s*[[{"]/u.test(text)) {
+    try { JSON.parse(text); } catch { return replaceSpans(text, spans); }
+    for (const { lexeme, offset } of jsonTokens(text)) if (lexeme.includes('\\') && hasSecret(JSON.parse(lexeme) as string, known, 'work')) {
+      spans.push({ start: offset + 1, end: offset + lexeme.length - 1, labels: [] });
+    }
+  }
+  return replaceSpans(text, spans);
+}
+const GATES = REDACTION_GATE_PATTERNS.map(row => new RegExp(row.source, row.flags.replace('g', '')));
+// Only a stable rule id crosses the refusal boundary, never the matching text or configuration name.
+export function secretRule(text: string, known: KnownSecretSnapshot = EMPTY_KNOWN_SECRETS, mode?: 'gate' | 'work'): string | null {
+  const match = (part: string) => {
+    if (known.apply(part, value => value).matches) return 'known-secret';
+    if (mode === 'work') {
+      const hit = WORK.find(rule => rule.test.test(part));
+      return hit ? 'pattern:' + hit.id : null;
+    }
+    const row = COMPILED.find(entry => entry.test.test(part));
+    if (row) return 'pattern:' + row.row.id;
+    const gate = mode === 'gate' ? GATES.findIndex(pattern => pattern.test(part)) : -1;
+    return gate < 0 ? null : 'pattern:' + REDACTION_GATE_PATTERNS[gate]!.id;
+  };
+  const direct = match(text);
+  if (direct) return direct;
+  for (const field of escapedJsonFields(text)) {
+    const rule = match(field);
+    if (rule) return rule;
+  }
+  return null;
+}
+export function hasSecret(text: string, known?: KnownSecretSnapshot, mode?: 'gate' | 'work'): boolean {
+  return secretRule(text, known, mode) !== null;
 }
 // B7 GENERATED REDACTOR END
 /** Compatibility worker display: same record producer, then legacy control stripping and length bound. */
 export function redactText(value: string, secrets: readonly string[], max: number): string {
-  let out = redactForRecord(value, snapshotKnownSecrets(secrets.map(value => ({ name: null, value }))));
+  return boundedText(redactForRecord(value, snapshotKnownSecrets(secrets.map(value => ({ name: null, value })))), max);
+}
+function boundedText(out: string, max: number) {
   // eslint-disable-next-line no-control-regex
   out = out.replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, ' ');
   return out.length > max ? out.slice(0, max - 1) + '…' : out;
@@ -375,7 +491,7 @@ const lessonSchema = (l: ReportLimits, strictSchema: boolean) => {
   return reportObject({ kind: { type: 'string', enum: LESSON_KINDS }, title: { ...reportText(l.lessonTitleChars), minLength: 1 }, body: { ...reportText(l.lessonBodyChars), minLength: 1 },
     cause: strictSchema ? nullable : field, correction: strictSchema ? nullable : field }, strictSchema ? ['kind', 'title', 'body', 'cause', 'correction'] : ['kind', 'title', 'body']);
 };
-export function createFinalReportJsonSchema(l: ReportLimits, strictSchema: boolean) {
+export function createFinalReportJsonSchema(l: ReportLimits, strictSchema: boolean, reviewing = false) {
   const texts = (maxItems: number, chars: number) => ({ type: 'array', maxItems, items: reportText(chars) });
   const schema = reportObject({ schemaVersion: { type: 'integer', const: 1 }, summary: reportText(l.summaryChars), changedFiles: texts(l.changedFiles, l.changedFileChars),
     // Owner D5a typed check: an `acceptance` check whose last outcome is not `passed` refuses the task; untyped/exploratory checks stay claims.
@@ -386,13 +502,18 @@ export function createFinalReportJsonSchema(l: ReportLimits, strictSchema: boole
       openQuestions: texts(l.handoffOpenQuestions, l.handoffOpenQuestionChars) }, ['summary', 'artifacts', 'openQuestions']), sharedNotes: texts(l.sharedNotes, l.sharedNoteChars),
     exit: reportObject({ schemaVersion: { type: 'integer', const: 1 }, kind: { type: 'string', const: 'needs-input' },
       question: { ...reportText(l.handoffOpenQuestionChars), minLength: 1 } }),
+    review: reportObject({ verdict: { type: 'string', enum: ['accept', 'revise', 'cannot-judge'] }, outputDigest: { type: 'string', pattern: '^[a-f0-9]{64}$' },
+      patchDigest: { type: strictSchema ? ['string', 'null'] : 'string', pattern: '^[a-f0-9]{64}$' }, reason: { type: strictSchema ? ['string', 'null'] : 'string', maxLength: l.openIssueChars } },
+      strictSchema ? undefined : ['verdict', 'outputDigest']),
     lessons: { type: 'array', maxItems: l.lessons, items: lessonSchema(l, strictSchema) },
   }, ['schemaVersion', 'summary', 'changedFiles', 'checks', 'openIssues']);
+  if (!reviewing) delete schema.properties.review;
   if (strictSchema) {
     // OpenAI strict schemas require all properties. Null is transport-only and becomes absence before sealing.
     const handoff = schema.properties.handoff as ReturnType<typeof reportObject>;
     handoff.required = Object.keys(handoff.properties); handoff.properties.toTask = { type: ['string', 'null'], maxLength: l.handoffTaskIdChars };
     schema.properties.handoff = { anyOf: [handoff, { type: 'null' }] }; schema.required = Object.keys(schema.properties);
+    if (reviewing) schema.properties.review = { anyOf: [schema.properties.review, { type: 'null' }] };
     schema.properties.exit = { anyOf: [schema.properties.exit, { type: 'null' }] };
     schema.properties.lessons = { anyOf: [schema.properties.lessons, { type: 'null' }] };
     const check = (schema.properties.checks as { items: ReturnType<typeof reportObject> }).items;
@@ -406,6 +527,7 @@ const CHECK_ROLES = ['acceptance', 'exploratory'], LESSON_KINDS = ['fact', 'less
 type Lesson = { kind: 'fact'; title: string; body: string } | { kind: 'lesson'; title: string; body: string; cause: string; correction: string }
 interface FinalReport { schemaVersion: 1; summary: string; changedFiles: string[]; openIssues: string[];
   checks: { command: string; outcome: 'passed' | 'failed' | 'not-run' | 'unknown'; checkId?: string; role?: 'acceptance' | 'exploratory' }[];
+  review?: { verdict: 'accept' | 'revise' | 'cannot-judge'; outputDigest: string; patchDigest?: string; reason?: string };
   handoff?: HandoffNote; sharedNotes?: string[]; lessons?: Lesson[]; exit?: { schemaVersion: 1; kind: 'needs-input'; question: string } }
 type FinalReportResult = { status: 'reported'; report: FinalReport; lessons?: 'invalid' } | { status: 'unavailable'; reason: 'invalid' | 'oversized' | 'missing' | 'unsupported' };
 export function validateFinalReport(value: unknown, secrets: readonly string[], l: ReportLimits): FinalReportResult {
@@ -427,7 +549,12 @@ export function validateFinalReport(value: unknown, secrets: readonly string[], 
   const lessonsOk = (v: unknown) => Array.isArray(v) && v.length <= l.lessons && v.every(lessonOk);
   const needsInput = (v: unknown) => object(v, ['schemaVersion', 'kind', 'question']) && v.schemaVersion === 1 && v.kind === 'needs-input'
     && text(v.question, l.handoffOpenQuestionChars) && v.question.trim().length > 0;
-  if (!object(value, ['schemaVersion', 'summary', 'changedFiles', 'checks', 'openIssues'], ['handoff', 'sharedNotes', 'exit', 'lessons']) || value.schemaVersion !== 1
+  const digest = (v: unknown) => typeof v === 'string' && /^[a-f0-9]{64}$/.test(v);
+  const review = (v: unknown) => object(v, ['verdict', 'outputDigest'], ['patchDigest', 'reason']) && typeof v.verdict === 'string'
+    && ['accept', 'revise', 'cannot-judge'].includes(v.verdict) && digest(v.outputDigest) && (!Object.hasOwn(v, 'patchDigest') || digest(v.patchDigest))
+    && (!Object.hasOwn(v, 'reason') || text(v.reason, l.openIssueChars));
+  if (!object(value, ['schemaVersion', 'summary', 'changedFiles', 'checks', 'openIssues'], ['handoff', 'sharedNotes', 'exit', 'lessons', 'review'])
+    || (Object.hasOwn(value, 'review') && !review(value.review)) || value.schemaVersion !== 1
     || !text(value.summary, l.summaryChars) || !texts(value.changedFiles, l.changedFiles, l.changedFileChars) || !texts(value.openIssues, l.openIssues, l.openIssueChars)
     || (Object.hasOwn(value, 'handoff') && !handoff(value.handoff)) || (Object.hasOwn(value, 'sharedNotes') && !texts(value.sharedNotes, l.sharedNotes, l.sharedNoteChars))
     || (Object.hasOwn(value, 'exit') && !needsInput(value.exit))
@@ -437,16 +564,19 @@ export function validateFinalReport(value: unknown, secrets: readonly string[], 
   // S4B-2: a malformed optional `lessons` claim is dropped and marked; it never rejects the report (the claim is not work).
   const lessonsBad = Object.hasOwn(value, 'lessons') && !lessonsOk(value.lessons);
   const input = (lessonsBad ? Object.fromEntries(Object.entries(value).filter(([key]) => key !== 'lessons')) : value) as unknown as FinalReport, red = (text: string, max: number) => redactText(text, secrets, max);
+  const known = snapshotKnownSecrets(secrets.map(value => ({ name: null, value })));
+  const work = (text: string, max: number) => boundedText(redactWorkText(text, known), max);
   const report: FinalReport = { schemaVersion: 1, summary: red(input.summary, l.summaryChars), changedFiles: input.changedFiles.map(x => red(x, l.changedFileChars)),
     checks: input.checks.map(x => ({ command: red(x.command, l.checkCommandChars), outcome: x.outcome,
       ...(x.checkId === undefined ? {} : { checkId: red(x.checkId, l.checkIdChars) }), ...(x.role === undefined ? {} : { role: x.role }) })), openIssues: input.openIssues.map(x => red(x, l.openIssueChars)),
     ...(input.handoff ? { handoff: { ...(input.handoff.toTask === undefined ? {} : { toTask: red(input.handoff.toTask, l.handoffTaskIdChars) }),
-      summary: red(input.handoff.summary, l.handoffSummaryChars), artifacts: input.handoff.artifacts.map(a => ({ name: red(a.name, l.handoffArtifactNameChars), digest: red(a.digest, a.digest.length) })),
-      openQuestions: input.handoff.openQuestions.map(x => red(x, l.handoffOpenQuestionChars)) } } : {}),
-    ...(input.sharedNotes ? { sharedNotes: input.sharedNotes.map(x => red(x, l.sharedNoteChars)) } : {}),
+      summary: work(input.handoff.summary, l.handoffSummaryChars), artifacts: input.handoff.artifacts.map(a => ({ name: red(a.name, l.handoffArtifactNameChars), digest: red(a.digest, a.digest.length) })),
+      openQuestions: input.handoff.openQuestions.map(x => work(x, l.handoffOpenQuestionChars)) } } : {}),
+    ...(input.review ? { review: { ...input.review, ...(input.review.reason === undefined ? {} : { reason: work(input.review.reason, l.openIssueChars) }) } } : {}),
+    ...(input.sharedNotes ? { sharedNotes: input.sharedNotes.map(x => work(x, l.sharedNoteChars)) } : {}),
     ...(input.lessons ? { lessons: input.lessons.map(x => ({ kind: x.kind, title: red(x.title, l.lessonTitleChars), body: red(x.body, l.lessonBodyChars),
       ...(x.kind === 'lesson' ? { cause: red(x.cause, l.lessonFieldChars), correction: red(x.correction, l.lessonFieldChars) } : {}) } as Lesson)) } : {}),
-    ...(input.exit ? { exit: { schemaVersion: 1, kind: 'needs-input', question: red(input.exit.question.trim(), l.handoffOpenQuestionChars) } } : {}) };
+    ...(input.exit ? { exit: { schemaVersion: 1, kind: 'needs-input', question: work(input.exit.question.trim(), l.handoffOpenQuestionChars) } } : {}) };
   if (report.handoff && !handoff(report.handoff)) return { status: 'unavailable', reason: 'invalid' };
   return Buffer.byteLength(JSON.stringify(report)) > l.reportBytes ? { status: 'unavailable', reason: 'oversized' } : { status: 'reported', report, ...(lessonsBad ? { lessons: 'invalid' as const } : {}) };
 }
@@ -454,6 +584,11 @@ export function validateFinalReport(value: unknown, secrets: readonly string[], 
 export function dropTransportNulls(value: unknown): void {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return;
   const report = value as Record<string, unknown>;
+  if (report.review === null) delete report.review;
+  else if (report.review && typeof report.review === 'object') for (const key of ['patchDigest', 'reason']) {
+    const review = report.review as Record<string, unknown>;
+    if (review[key] === null) delete review[key];
+  }
   if (report.exit === null) delete report.exit;
   if (Array.isArray(report.checks)) for (const check of report.checks as Record<string, unknown>[]) if (check && typeof check === 'object') for (const key of ['checkId', 'role']) if (check[key] === null) delete check[key];
   if (report.lessons === null) delete report.lessons;
@@ -466,11 +601,28 @@ export function dropTransportNulls(value: unknown): void {
  * is the entire text (```json … ```) is unwrapped, because models often fence JSON despite the instruction; JSON is never searched for
  * inside prose (no guessing which object is the report). A failed or empty result carries no report (`missing`); other text is `invalid`.
  */
+/** Reject ambiguous keys before JSON.parse can silently replace a review verdict. */
+export function parseFinalReportText(text: string): unknown {
+  const value: unknown = JSON.parse(text);
+  if (value && typeof value === 'object' && 'review' in value) {
+    const count = (line: string) => {
+      let quoted = false, n = 0;
+      for (let i = 0; i < line.length; i++) {
+        if (line[i] === '\\') i++;
+        else if (line[i] === '"') quoted = !quoted;
+        else if (!quoted && line[i] === ':') n++;
+      }
+      return n;
+    };
+    if (count(text) !== count(JSON.stringify(value))) return null;
+  }
+  return value;
+}
 function finalTextReport(data: Record<string, unknown>, secrets: readonly string[], limits: ReportLimits): FinalReportResult {
   if (data.subtype !== 'success' || data.is_error === true || typeof data.result !== 'string' || !data.result.trim()) return { status: 'unavailable', reason: 'missing' };
   const text = data.result.trim(), fenced = /^```(?:json)?[ \t]*\r?\n([\s\S]*?)\r?\n?```$/.exec(text);
   let value: unknown;
-  try { value = JSON.parse(fenced ? fenced[1]! : text); } catch { return { status: 'unavailable', reason: 'invalid' }; }
+  try { value = parseFinalReportText(fenced ? fenced[1]! : text); } catch { return { status: 'unavailable', reason: 'invalid' }; }
   dropTransportNulls(value);
   return validateFinalReport(value, secrets, limits);
 }
@@ -496,7 +648,7 @@ export function finalReportCollector(provider: string, secrets: readonly string[
         const item = data.item as Record<string, unknown> | undefined;
         if (item?.type !== 'agent_message') return;
         try {
-          const value = JSON.parse(String(item.text)) as unknown;
+          const value = parseFinalReportText(String(item.text));
           dropTransportNulls(value);
           result = validateFinalReport(value, secrets, limits);
         }
@@ -506,6 +658,9 @@ export function finalReportCollector(provider: string, secrets: readonly string[
     oversized() { result = { status: 'unavailable', reason: finalText && terminal ? 'invalid' : 'oversized' }; },
     finish: () => result,
   };
+}
+export function nativeCodingExitLine(result: { code: number | null; signal: string | null }, outputBytes: number, failure: string | null) {
+  return JSON.stringify({ schemaVersion: 1, kind: 'native-coding-exit', ...result, outputBytes, failure }) + '\n';
 }
 const CLAUDE_TOOLS: Readonly<Record<string, string>> = { Read: 'read', NotebookRead: 'read', Edit: 'edit', MultiEdit: 'edit', NotebookEdit: 'edit',
   Write: 'write', Bash: 'shell', BashOutput: 'shell', KillShell: 'shell', KillBash: 'shell', Grep: 'search', Glob: 'search', LS: 'search',
@@ -1120,8 +1275,9 @@ const refuses = (run: (args: readonly string[]) => string, probe: { readonly arg
  * registered discovery probe, so a CLI that would silently ignore an unknown suppression key fails here, before credentials exist. */
 export function nativePreflightCapabilities(capabilities: NativeWorkerCapabilities,
   preflight: { schemaVersion: number; cliVersion: string; helpArgs: readonly string[]; requiredFlags: readonly string[]; discovery?: string }, run: (args: readonly string[]) => string): boolean {
-  const version = run(['--version']).trim(), help = run(preflight.helpArgs).split(/[\s,=]+/);
-  if (preflight.schemaVersion !== 1 || version !== preflight.cliVersion || preflight.requiredFlags.some(flag => {
+  if (run(['--version']).trim() !== preflight.cliVersion) throw new Error('cli-version-mismatch');
+  const help = run(preflight.helpArgs).split(/[\s,=]+/);
+  if (preflight.schemaVersion !== 1 || preflight.requiredFlags.some(flag => {
     if (help.includes(flag)) return false;
     const probe = capabilities.maxTurns?.hiddenHelpProbe;
     return !(flag === capabilities.maxTurns?.flag && probe && refuses(run, probe));
@@ -1193,7 +1349,7 @@ async function main() {
     quotaPolicy?: QuotaPolicy; credential?: Record<string, unknown>; credentialEnvironment?: string; environment: Record<string, string>;
     relay?: { capability: string; placeholder: string; basePath: string; routes: { method: string; path: string; query: boolean }[]; config: Record<string, unknown> };
     limits: { connections: number; idleMs: number; clientModelReport?: ClientModelReportLimits };
-    finalReport?: { schemaVersion: 1; limits: ReportLimits; language?: string };
+    finalReport?: { schemaVersion: 1; limits: ReportLimits; reviewing?: boolean; language?: string };
     dependencyContext?: { text: string; sha256: string; maxBytes: number };
     preflight?: { schemaVersion: number; cliVersion: string; helpArgs: string[]; requiredFlags: string[]; discovery?: string };
     promptDelivery?: { schemaVersion: number; channel: string; core: string; task: string;
@@ -1226,14 +1382,15 @@ async function main() {
         maxBuffer: 1048576, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
         env: { ...base(probe), DISABLE_AUTOUPDATER: '1' } });
       reportSupported = nativePreflightCapabilities(setup.capabilities, setup.preflight, run);
-    } catch {
+    } catch (error) {
       process.stdout.write(JSON.stringify({ schemaVersion: 1, kind: 'native-coding-exit', code: 78,
+        ...(error instanceof Error && error.message === 'cli-version-mismatch' && { versionMismatch: true }),
         signal: null, outputBytes: 0, failure: 'preflight' }) + '\n');
       process.exitCode = 78; return;
     }
   }
   if (setup.finalReport && reportSupported) {
-    const schema = JSON.stringify(createFinalReportJsonSchema(setup.finalReport.limits, setup.capabilities.structuredReport?.channel === 'schema-file'));
+    const schema = JSON.stringify(createFinalReportJsonSchema(setup.finalReport.limits, setup.capabilities.structuredReport?.channel === 'schema-file', setup.finalReport.reviewing));
     const language = /^[a-z]{2}$/u.test(setup.finalReport.language ?? '') ? setup.finalReport.language : undefined;
     const extra = nativeReportArguments(setup.capabilities, schema), instruction = nativeReportInstruction(setup.capabilities, schema, language);
     if (setup.capabilities.structuredReport?.channel === 'schema-file') await writeFile('/tmp/deckent-report-schema.json', schema, { mode: 0o600, flag: 'wx' });
@@ -1321,8 +1478,7 @@ async function main() {
     process.stdout.write(JSON.stringify({ schemaVersion: 1, kind: 'native-worker-report', ...final }) + '\n');
   }
   channel.push(flushUnmapped(state)); await channel.close(state);
-  process.stdout.write(JSON.stringify({ schemaVersion: 1, kind: 'native-coding-exit', ...result, outputBytes: bytes,
-    failure: quotaFailure ?? (state.modelFallback ? 'model' : result.code === 0 ? null : failure) }) + '\n');
+  process.stdout.write(nativeCodingExitLine(result, bytes, quotaFailure ?? (state.modelFallback ? 'model' : result.code === 0 ? null : failure)));
   for (const socket of sockets) socket.destroy(); relay.close(); shim?.close(); shim?.closeAllConnections();
   process.exitCode = !custody.stopped() && result.code === 0 ? 0 : 1;
 }

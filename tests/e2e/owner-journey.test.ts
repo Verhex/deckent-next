@@ -235,7 +235,7 @@ describe.skipIf(!realm)('owner journey FINAL-CHECK-2 (synthetic-person in a disp
     for (const until = Date.now() + within(); !workerRunning(root);) { if (Date.now() > until) throw new Error(`the JOURNEY-C worker never started\n${c.flat(cFrom).slice(-3000)}`); await pause(200); }
     await writeFile(join(project, 'notes.txt'), 'first line\nperson line\nperson edit\n');
     // The delivery window opens by itself once the Run completes and already finds the edit: nothing is written; Ctrl+O, then r.
-    await walk('j2-conflict', c, [[1500, CTRL_O], [800, ESC], [/nothing was written[\s\S]*press r/u, ''], [1500, CTRL_O], [1500, 'r'], [3000, '']]);
+    await walk('j2-conflict', c, [[1500, CTRL_O], [800, ESC], [/nothing was written[\s\S]*press r/iu, ''], [1500, CTRL_O], [1500, 'r'], [3000, '']]);
     expect(await readFile(join(project, 'notes.txt'), 'utf8')).toBe('first line\nperson line\nperson edit\n');
     expect(c.flat(cFrom).slice(-4000)).toContain('/do JOURNEY-C append the line "third line" to notes.txt');
     // J4

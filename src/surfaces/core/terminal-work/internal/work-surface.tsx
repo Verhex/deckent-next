@@ -1,3 +1,4 @@
+import { workTextLines } from '#surfaces/core/recovery-text/index.js';
 import { standingAnswerNotice, clearStandingNotice, isPendingApproval, projectApprovalDecisionText } from '#surfaces/core/approval-presentation/index.js';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import type { RunView } from '#engine/index.js';
@@ -187,6 +188,7 @@ export function useWorkSurface({ panel, state, ledger, known, labels, push, erro
         throw ErrorRegistry.createError('RUNTIME_SERVICE_TRANSPORT');
       setApprovalStatus(work!.approvalCountUnknown ?? work!.approvalPollFailed);
       result.push(decided(decision === 'allow' ? work!.approvalAllowed : work!.approvalDenied, approval));
+      if (decision === 'allow' && approval.config) result.push(t('config.approval.applyNext', {}, work!.jobs?.locale));
       if (decision === 'deny') onDenied?.(approval);
       if (standing && work!.approvalStanding) result.push(standingAnswerNotice(shortId(record.approvalId), standing, record.standing, work!.approvalStanding).text);
       if (remaining > 0) result.push(fillTemplate(work!.approvalMore, { count: remaining }));
@@ -238,7 +240,7 @@ export function useWorkSurface({ panel, state, ledger, known, labels, push, erro
       onDecide={yes => { panel.choose(state.picker?.pickerHandle, yes ? 'allow' : 'deny'); }} />;
   } else if (work && modal?.kind === 'cancel') {
     const view = modal.run;
-    card = <CancellationDecisionCard key={`cancel:${view.runId}`} presentation={cancellationCardPresentation(view)} work={work} labels={labels.render ?? {}}
+    card = <CancellationDecisionCard key={`cancel:${view.runId}`} presentation={cancellationCardPresentation(view, workTextLines(view.workTextHidden, work.jobs?.locale))} work={work} labels={labels.render ?? {}}
       pending={!state.picker} onDecide={yes => { panel.choose(state.picker?.pickerHandle, yes ? 'allow' : 'deny'); }} />;
   } else if (modal?.kind === 'window') {
     card = <PanelWindow key={`window:${state.picker?.pickerHandle}`} window={modal} labels={labels.render ?? {}} pending={!state.picker} position={work?.window.position}

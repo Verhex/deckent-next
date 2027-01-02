@@ -1,13 +1,14 @@
+import { workSecretContext } from '#composition/core/secrets/index.js';
 import { randomUUID } from 'node:crypto';
 import { setTimeout as wait } from 'node:timers/promises';
 import { userInfo } from 'node:os';
 import { dirname, join, resolve } from 'node:path'; import { constants } from 'node:fs'; import { open } from 'node:fs/promises';
 import { prepareProductDirectory, productResourcePath, ErrorRegistry, headlessDiagnosticIdentifier, getConfigKnownSecrets, jsonRecordDirectory, pathsShareTree, relativeInside, resolveLocale, t, type ConfigLoadOptions, type ProductLayout, type ProductResource } from '#platform/index.js';
 import { RunError, attemptIdentitySchema, environmentRequirementsSchema, type AttemptIdentity, type RunSnapshot } from '#domain/index.js';
-import { DockerSupervisor, GitWorkspaceBroker, GitRunWorkspaceProvider, FileArtifactStore, HubArtifactCache, openSqliteHubClientStore, openSqliteAttemptStore, resolveGitWorkTarget,
+import { openSqliteAgentCatalogStore, DockerSupervisor, GitWorkspaceBroker, GitRunWorkspaceProvider, FileArtifactStore, HubArtifactCache, openSqliteHubClientStore, openSqliteAttemptStore, resolveGitWorkTarget,
   resolveDockerTaskProfile, resolveDockerReadOnlyMounts, readLocalNativeCredential, openNativeConnection, openSealedNativeInput, scanWorkerTree, workerTreeViews, openSqliteAuditStore, openLocalIntegrityAuthority,
   gitQueueCandidateSource, captureWorkingTreeBase, workerTreeDenied, applyAcceptedPredecessorPatches, assertSiwcWorkerLaunchable, SiwcWorkerSupervisor, siwcWorkerTurn, openWorkerEventSink, selectWorkTarget, closeAndSealAttemptWorkerEvents, recordUnreachedWorkerEventSeal, nativeCodingEnvironmentProbes, nativeProjectionDispatch, nativeDockerSubscriptionRefusal, type WorkerEventSealing } from '#adapters/index.js';
-import { assertAttemptPackageInput, reopenAttemptPackage, scanPackageSecrets, type PackageSecretSnapshot, verifiedPrincipal, authenticate, skillFilesRefusal, selectedHubSkillFiles, AuditApplication, enforceAdmittedWorkerTreeGate, DispatchApplication, DispatchPolicyAuthorization, RunWorkspaceAcquisitionApplication, TaskStartApplication,
+import { handoffAgent, pinnedTaskAgent, assertAttemptPackageInput, reopenAttemptPackage, scanPackageSecrets, type PackageSecretSnapshot, verifiedPrincipal, authenticate, skillFilesRefusal, selectedHubSkillFiles, AuditApplication, workerTreeRefusalEvent, enforceAdmittedWorkerTreeGate, DispatchApplication, DispatchPolicyAuthorization, RunWorkspaceAcquisitionApplication, TaskStartApplication,
   RunStoreError, DispatchError, DispatchPreparationGuard, HandoffError, recordHandoffRefusal, recordAttemptClosure, classifyLaunchRefusal, prepareOpenedTaskStart as prepareTaskStart, withheldBaseStart, withheldBaseEvent, workingTreeSource, WORKER_TREE_SHOWN_PATHS, recordAttemptHandoffStart, workTargetAttemptAuthorization, assertTaskEnvironment, environmentProbeRegistry } from '#engine/index.js';
 import { contextPolicySource, withLayoutPolicyWriteLock } from '#composition/core/policy/index.js';
 import { bindWorkerRestart, parkConfiguredRunProgression } from '#composition/core/runs/index.js';
@@ -139,8 +140,23 @@ export async function executeConfiguredTask(projectRoot: string, input: AttemptI
       const readOnlyMounts = profile.readOnlyMounts?.length ? await resolveDockerReadOnlyMounts(projectRoot, profile.readOnlyMounts, [layout.root, ...sharedPackagesRoot,
         ...(Object.keys(layout.resources) as ProductResource[]).map(resource => productResourcePath(layout, resource))]).catch(() => { throw ErrorRegistry.createError('EXECUTION_PROFILE_INVALID'); }) : undefined;
       const artifacts = new FileArtifactStore({ root: await prepareProductDirectory(layout, 'artifacts'), maxBytes: config.artifacts.maxBytes });
-      let start = await prepareTaskStart(startContext, store, artifacts, authorization, config);
-      const agent = run?.execution.tasks.find(task => task.taskId === identity.taskId)?.agent;
+      const agent = handoffAgent(run, identity.taskId);
+      let agentData: Uint8Array | undefined;
+      if (agent) {
+        const catalog = await openSqliteAgentCatalogStore(await path(), config.storage.sqlite, await openLocalIntegrityAuthority(layout, config.approvals.keyFile, false), 'read');
+        try { agentData = Buffer.from(JSON.stringify(await pinnedTaskAgent(catalog, identity.scopeId, agent))); }
+        finally { catalog.close(); }
+      }
+      const guarded = await workSecretContext(scope, options);
+      let start = await prepareTaskStart(startContext, store, artifacts, authorization, config, agentData, {
+        known: getConfigKnownSecrets(guarded.config),
+        refuse: finding => {
+          const findings = [finding];
+          return audit(workerTreeRefusalEvent({ identity, principal, policyRevision: document.revision, now: Date.now },
+            { status: 'refused', count: findings.length, findings }).event);
+        },
+      });
+      const reviewing = !!start.reviewing;
       if (agent?.skills.length) {
         const catalog = openSqliteHubClientStore(await path(), config.storage.sqlite, await openLocalIntegrityAuthority(layout, config.approvals.keyFile, false), 'read');
         try {
@@ -172,11 +188,12 @@ export async function executeConfiguredTask(projectRoot: string, input: AttemptI
       // S6: everything the worker receives (checkout, binds, inputs, prompt context) is scanned before any container, connection or claim, in an admitted slot (R2: identical dependency binds share the scan in flight); a refusal is audited (paths, rules) and its checkout released.
       const gate = config.execution.secretGate, lockfile = (path: string) => open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK).then(async file => { try { const info = await file.stat(); return info.isFile() && info.size <= gate.maxFileBytes ? await file.readFile() : null; } finally { await file.close(); } });
       const sealedViews = sealedNodeModules && packageContext ? [sealedNodeModules.scanView, { text: packageContext, label: 'prompt:sealed-dependencies' }] : [];
-      if (sealedNodeModules) scannedPackages = await scanPackageSecrets(packagePorts.secrets, config)
+      if (sealedNodeModules) scannedPackages = await scanPackageSecrets(packagePorts.secrets, guarded.config)
         .catch(async (error: unknown) => { await release().catch(() => undefined); throw error; });
-      const known = scannedPackages?.known ?? getConfigKnownSecrets(config);
-      await enforceAdmittedWorkerTreeGate({ views: workerTreeViews(lease.workspace, readOnlyMounts, start, profile.argv).concat(sealedViews), settings: gate,
-        fingerprint: [config, git.sourceRoot, scannedPackages?.registered], lockfile, sharesTree: pathsShareTree,
+      const known = scannedPackages?.known ?? getConfigKnownSecrets(guarded.config);
+      await enforceAdmittedWorkerTreeGate({ views: workerTreeViews(lease.workspace, readOnlyMounts, start, profile.argv, profile.nativeSubscription?.promptDelivery).concat(sealedViews), settings: gate,
+        // A scan for a different grant set must never stand in for this one. Keep values and their digests out of cache keys.
+        fingerprint: [config, git.sourceRoot, scannedPackages?.registered, guarded.config === config ? null : randomUUID()], lockfile, sharesTree: pathsShareTree,
         refusals: jsonRecordDirectory(join(await prepareProductDirectory(layout, 'crashes'), 'secret-gate-time')), scan: async views => scanWorkerTree(views, { ...gate, cacheDirectory: await prepareProductDirectory(layout, 'treeScanCache'), checkoutRoot: git.sourceRoot, gitExecutable: git.gitExecutable }, known) }, { identity, principal, policyRevision: document.revision, now: Date.now, journal: store }, audit, release);
       // PRE-7: Deckent's own preflight of the declared environment on the worker's floor, without its connection (no credential, no model); an unmet
       // requirement refuses the launch typed below (the Run parks naming it) and releases the checkout, as the secret gate does.
@@ -240,7 +257,7 @@ export async function executeConfiguredTask(projectRoot: string, input: AttemptI
             await preparation.enter('dispatch');
             const dependencyContext = [start.dependencyContext?.text, packageContext].filter(value => value !== undefined).join('\n\n');
             const prepared = await prepareNativeCliWorker({
-              profile: selected, request, ports: nativePorts!, stallRecovery: !!run!.execution.tasks.find(row => row.taskId === identity.taskId)?.stall, custody: nativeWorkerCustodyFile(request),
+              profile: selected, request, reviewing, ports: nativePorts!, stallRecovery: !!run!.execution.tasks.find(row => row.taskId === identity.taskId)?.stall, custody: nativeWorkerCustodyFile(request),
               onEvents: batch => nativeEvents!.accept(batch),
               ...(config.resourceObservation.enabled ? { resourceObservation: { intervalMs: config.resourceObservation.attemptSampleIntervalMs, timeoutMs: config.resourceObservation.timeoutMs,
                 toolFirstSampleMs: config.resourceObservation.toolFirstSampleMs, maxReadBytes: config.resourceObservation.maxReadBytes, maxConcurrentReads: config.resourceObservation.maxConcurrentReads,
@@ -284,13 +301,13 @@ export async function executeConfiguredTask(projectRoot: string, input: AttemptI
           async open() {
             // Connection follows the same authorized, pinned attempt; credential bytes never enter its receipt. A relay worker never reads a native credential.
             connection = profile.nativeSubscription && !relayed ? await openNativeConnection({
-              binding: profile.nativeSubscription,
+              binding: profile.nativeSubscription, reviewing,
               directory: workspaceRoot, credential: await readLocalNativeCredential(profile.nativeSubscription.provider, options.env),
               deadlineMs: profile.options.deadlineMs, principal: runPrincipal, ...(profile.nativeSubscription.promptDelivery && start.dependencyContext ? { dependencyContext: start.dependencyContext } : {}), ...(events ? { onEvents: batch => events?.accept(batch) } : {}), language
             }) : undefined; await preparation.enter('dispatch');
             relay = relayed && docker ? await openConfiguredSiwcWorker(projectRoot, options, {
               identity, principal, connection: profile.siwcWorker!, model: relayed.model!.modelId, imageId: docker.options.imageId,
-              codexVersion: relayed.preflight!.cliVersion, turn: { ...siwcWorkerTurn(profile.argv, relayed.promptDelivery!, start.dependencyContext, relayed.finalReport ? language : undefined), finalReport: !!relayed.finalReport },
+              codexVersion: relayed.preflight!.cliVersion, turn: { ...siwcWorkerTurn(profile.argv, relayed.promptDelivery!, start.dependencyContext, relayed.finalReport ? language : undefined), finalReport: !!relayed.finalReport, reviewing },
               deadlineMs: profile.options.deadlineMs, directory: workspaceRoot, policyRevision: document.revision, audit,
               fence: () => nativeCliWorkerFence(store, identity, consumed)
             }) : undefined;
@@ -309,7 +326,7 @@ export async function executeConfiguredTask(projectRoot: string, input: AttemptI
       if ('reason' in preparedBackend) return await waiting(preparedBackend.reason,
         preparedBackend.reason === 'NATIVE_WORKER_VERIFICATION_WAIT' ? native?.options.deadlineMs : undefined);
       const { supervisor } = preparedBackend;
-      app = new DispatchApplication(store, supervisor, verifier, authorization, principal.id, artifacts, Date.now, configuredResourceCollector(config, layout));
+      app = new DispatchApplication(store, supervisor, verifier, authorization, principal.id, artifacts, Date.now, configuredResourceCollector(config, layout), known);
       for (const { source } of start.declarations) await authorization.authorizeIdentity('read-output', source, principal);
       const observation = await startConfiguredWorkerObservation({ store, app, supervisor, request, backend: native ? NATIVE_CLI_WORKER_ADAPTER.id : 'docker',
         provider: profile.nativeSubscription?.provider ?? 'docker', heartbeatMs: config.inspection.workers.heartbeatMs, maxFileBytes: config.inspection.workers.maxFileBytes,

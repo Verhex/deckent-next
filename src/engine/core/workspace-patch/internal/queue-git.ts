@@ -24,8 +24,10 @@ export function queueTicketCommandIds(scopeId: string, commandId: string, genera
   return { candidate: `queue-candidate-${key}`, delivery: queueDeliveryCommandId.fromDigest(key), adoption: `queue-adopt-${key}`,
     verificationRun: `queue-verify-${key}`, verificationCreate: `queue-create-${key}` };
 }
+export const queueBranchName = (ref: string) => /^refs\/heads\/[A-Za-z0-9._/-]{1,200}$/.test(ref) && !ref.includes('..') && !ref.endsWith('.')
+  && ref.split('/').every(part => part && !part.startsWith('.') && !part.endsWith('.lock'));
 export function assertQueueGitTarget(ref: string, registered: string | undefined, allowed: readonly string[], protectedRefs: readonly string[], checkedOut: boolean): void {
   // BeUser DR2-06: the same refusal, now naming which rule the branch failed (the rules are unchanged; the first failing one is named).
-  const reason = !/^refs\/heads\/[A-Za-z0-9._/-]{1,200}$/.test(ref) ? 'invalid' : protectedRefs.includes(ref) ? 'protected' : checkedOut ? 'checked-out' : registered !== ref ? 'not-base' : !allowed.includes(ref) ? 'not-allowed' : null;
+  const reason = !queueBranchName(ref) ? 'invalid' : protectedRefs.includes(ref) ? 'protected' : checkedOut ? 'checked-out' : registered !== ref ? 'not-base' : !allowed.includes(ref) ? 'not-allowed' : null;
   if (reason) throw new TargetQueueError('QUEUE_AUTHORITY_REQUIRED', { reason, ref: ref.slice(0, 256) });
 }

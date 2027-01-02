@@ -161,7 +161,8 @@ export function useRunCompletion(input: { readonly limit: number | undefined; re
       const terminal = run.state.kind === 'terminal';
       if (terminal && !record.terminal && !record.notified && input.labels) {
         record.notified = true;
-        input.push([systemSummaryEntry(runCompletionText(run, input.labels, input.denied?.(run.runId), input.deliveryCards, input.permitGiven?.(run.runId))),
+        input.push([systemSummaryEntry(runCompletionText(run, input.labels, input.denied?.(run.runId), input.deliveryCards, input.permitGiven?.(run.runId)), 'info',
+          run.tasks.every(task => task.resultBrief) ? runTitle(run, input.labels) : undefined),
           ...(run.tasks.some(task => !task.resultBrief) ? [systemSummaryEntry(input.labels.detailsUnavailable, 'warning')] : [])]);
         input.onSettled?.(run.runId);
       }

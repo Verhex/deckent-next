@@ -57,6 +57,7 @@ export const deliverySummarySchema = z.strictObject({ schemaVersion: z.literal(1
   /** The worker's own report summary: a CLAIM, never acceptance. */
   outcome: z.discriminatedUnion('state', [z.strictObject({ state: z.literal('available'), claim: z.literal(true), summary: text(limits.outcomeChars), truncated: z.boolean() }), withheld, unavailable]),
   acceptance: z.strictObject({ verdict: z.enum(['accepted', 'accepted-unverified', 'not-accepted', 'pending']), criteriaCount: count,
+    reviewer: text(limits.modelChars, 1).optional(),
     evidence: z.array(evidenceSchema).max(limits.evidenceKinds) }),
   tests: z.strictObject({
     /** Worker-reported check outcomes (claim). */

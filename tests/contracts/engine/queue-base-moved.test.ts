@@ -26,7 +26,7 @@ function fixture(tasks: readonly string[], options: { delegated?: boolean; reval
     accepted: async () => ({ acceptedRevision: 3, outputDigest: 'c'.repeat(64) }), async describeCandidate() { return { changes: [] }; } };
   const run = { identity: { runId: 'r', scopeId: 's', layoutRevision: 'l' }, state: { kind: 'terminal' }, authority: { approval: { approvalId: 'card' } },
     proposal: { proposalId: 'plan', digest: 'd'.repeat(64), delivery: { target: binding.target, mode: 'enqueue-accepted', grantedBy } },
-    progress: tasks.map(taskId => ({ taskId, phase: 'accepted' })), bindings: tasks.map(taskId => ({ identity: identity(taskId), observedKind: 'exited' })), execution: { tasks: tasks.map(taskId => ({ taskId })) } } as unknown as RunSnapshot;
+    progress: tasks.map(taskId => ({ taskId, phase: 'accepted' })), bindings: tasks.map(taskId => ({ identity: identity(taskId), observedKind: 'exited' })), graph: { schemaVersion: 1, tasks: tasks.map(id => ({ id, acceptanceCriteria: [] })) }, execution: { tasks: tasks.map(taskId => ({ taskId })) } } as unknown as RunSnapshot;
   const pass = () => stepRunDelivery({ requeueMax: bounds.requeueMax, revalidations: bounds.revalidations, policyRevision: 'p', ttlMs: options.ttlMs ?? 600_000, now: Date.now, forRun: (scopeId, runId) => queue.forRun(scopeId, runId, 32), binding: async () => binding,
     accepted: context.accepted, submit: (request: TargetQueueRequest) => app.submitDelegated(request, human) }, run);
   const preparation = { effectIds: () => ['x1', 'x2', 'x3', 'x4'], async admitVerification() {},

@@ -1,9 +1,7 @@
 import { HubError, requireBoundedHubJson, canonicalHubJson, isAiPrincipal } from '#domain/index.js';
-import { ErrorRegistry, hasSecret, REDACTION_GATE_PATTERNS, EMPTY_KNOWN_SECRETS } from '#platform/index.js';
+import { ErrorRegistry, hasSecret, EMPTY_KNOWN_SECRETS } from '#platform/index.js';
 import { HubClientError, decodeHubBundle } from '#engine/core/hub-client/index.js';
 import { parseHubOperation, type HubOperationPorts, type HubRemoteOperation } from './contract.js';
-
-const secretGates = REDACTION_GATE_PATTERNS.map(pattern => new RegExp(pattern.source, pattern.flags));
 
 /** One installation-side dispatcher. Local state changes remain owned by HubClientApplication. */
 export class HubApplication {
@@ -41,7 +39,7 @@ export class HubApplication {
     const client = this.ports.client;
     const principal = await client.authorizeRemote(request.operation === 'hub.inspect' ? 'search' : request.operation.slice(4) as 'search' | 'publish' | 'yank' | 'revoke', request.input.scopeId);
     const known = this.ports.knownSecrets?.() ?? EMPTY_KNOWN_SECRETS;
-    const secret = (text: string) => hasSecret(text, known) || secretGates.some(pattern => { pattern.lastIndex = 0; return pattern.test(text); });
+    const secret = (text: string) => hasSecret(text, known, 'gate');
     // Every remote input leaves the scope, not only a publish bundle: the outbound gate sees the exact canonical input that is sent.
     if (secret(canonicalHubJson(request.input))) throw ErrorRegistry.createError('HUB_SECRET_REFUSED');
     if (request.operation === 'hub.publish') {

@@ -13,6 +13,7 @@ import { listIdentityProfiles } from '#composition/core/identity-profile/index.j
 import { setupInitCommand, createSetupController } from '#surfaces/core/setup/index.js';
 import { executionRegistrySchema } from '#domain/index.js';
 import { main } from '#surfaces/core/cli/index.js';
+import { agentsCommand, type FirstPackageState } from '#surfaces/core/cli-agents/index.js';
 import { resolve } from 'node:path';
 import { cliInPty } from '../support/delivery-queue-fixture.js';
 import { inPty } from '../support/pty-steps.js';
@@ -456,4 +457,94 @@ it.skipIf(process.platform === 'win32')('U4-1r: selected image B reaches discove
   expect(applied.registry).toEqual(preview.registry); expect(seen).toEqual([image, image]);
   expect((await initializeNativeCodingRegistry(f.root, { ...request, image }, f.options, dependencies)).status).toBe('current');
   await expect(initializeNativeCodingRegistry(f.root, { ...request, image: docker.imageId }, f.options, dependencies)).rejects.toMatchObject({ code: 'INITIAL_REGISTRY_EXISTS' });
+});
+
+async function reviewWorker() {
+  const f = await setup();
+  await f.mutate(config => { delete config.execution!.docker; });
+  const { profiles } = await nativeClaudeWorkers(f.root, 's', f.options, '2.1.321');
+  await initializeNativeCodingRegistry(f.root, { ...request, provider: 'claude', discovery: 'disabled', connection: profiles[0]!.id, apply: true }, f.options, person);
+  const preview = async (...extra: string[]) => {
+    let output = '', error = '';
+    const code = await main(['coding', 'template', '--provider', 'claude', '--kind', 'independent-review', '--work-class', 'review', '--preview', ...extra],
+      { root: f.root, env: f.options.env, configureCodingTemplate: configureNativeCodingTemplate,
+        stdout: { write(text: string) { output += text; } }, stderr: { write(text: string) { error += text; } } });
+    return { code, output, error };
+  };
+  return { ...f, profiles, preview };
+}
+
+it.runIf(process.platform === 'linux')('R3: review previews the sole bound worker among connected models, without writing or overriding Docker', async () => {
+  const f = await reviewWorker(), before = await readFile(f.path, 'utf8');
+  const result = await f.preview('--json');
+  expect(result.code, result.error).toBe(0);
+  expect(JSON.parse(result.output)).toMatchObject({ status: 'preview', connection: f.profiles[0]!.id, kind: { workspaceDelivery: 'none' } });
+  expect((await f.preview('--docker')).error).toContain('CODING_TEMPLATE_IMAGE_REQUIRED');
+  const args = ['coding', 'template', '--provider', 'claude', '--kind', 'independent-review', '--work-class', 'review'];
+  const env = { ...f.options.env, TERM: 'xterm-256color', DECKENT_LANGUAGE: 'en' };
+  const cancelled = await cliInPty(f.root, env, args, [['Cancel, write nothing', 'n']]);
+  expect(cancelled.output).toContain('Work class: none → review');
+  expect(cancelled.status).toBe(1);
+  expect(await readFile(f.path, 'utf8')).toBe(before);
+  const applied = await cliInPty(f.root, env, args, [['Cancel, write nothing', 'y']]);
+  expect(applied.status, applied.output).toBe(0);
+  expect((await f.preview('--json')).output).toContain('unchanged');
+});
+
+it.runIf(process.platform === 'linux')('R3: multiple bound workers require an explicit choice with a complete command for each', async () => {
+  const f = await reviewWorker(), second = f.profiles[1]!.id;
+  await configureNativeCodingTemplate(f.root, { provider: 'claude', kind: 'second', connection: second, apply: true }, f.options, person);
+  const before = await readFile(f.path, 'utf8');
+  for (const lang of ['en', 'tr']) {
+    const result = await f.preview('--lang', lang);
+    expect(result.code).not.toBe(0);
+    for (const row of f.profiles.slice(0, 2)) expect(result.error).toContain('deckent coding template --provider claude --kind independent-review --work-class review --connection ' + row.id);
+  }
+  expect((await f.preview('--connection', second)).code).toBe(0);
+  expect(await readFile(f.path, 'utf8')).toBe(before);
+});
+
+it('only an explicit witnessed review template adds the built-in review evaluator and non-delivering kind', async () => {
+  const f = await setup();
+  const initial = await initializeNativeCodingRegistry(f.root, { ...request, apply: true }, f.options, { ...detected, ...person });
+  const review = { provider: request.provider, kind: 'independent-review', workClass: 'review' };
+  expect(initial.registry.kinds.map(row => row.kind)).toEqual([request.kind]);
+  const preview = await configureNativeCodingTemplate(f.root, { ...review, apply: false }, f.options, person);
+  expect(preview.kind).toMatchObject({ kind: review.kind, workspaceDelivery: 'none' });
+  expect(preview.registry.evaluators).toContainEqual({ id: review.kind, version: 1, implementation: { id: review.kind, version: 1 } });
+  await expect(configureNativeCodingTemplate(f.root, { ...review, apply: true }, f.options, person)).rejects.toMatchObject({ code: 'CODING_TEMPLATE_WORK_CLASS_REVIEW' });
+  const done = await configureNativeCodingTemplate(f.root, { ...review, apply: true, digest: preview.digest }, f.options, person);
+  expect(done.registry).toEqual(preview.registry);
+  expect((await configureNativeCodingTemplate(f.root, { ...review, apply: false }, f.options, person)).status).toBe('unchanged');
+  const status = async () => {
+    let text = '';
+    const inspect = async (): Promise<FirstPackageState> => ({ schemaVersion: 1, scopeId: 's', state: 'installed', package: null, conflicts: [], previewDigest: null,
+      members: [{ kind: 'agent', id: 'reviewer', version: 1, availability: 'ready', workClasses: ['review'], purposeKey: 'agents.package.purpose.reviewer' }] });
+    await agentsCommand(['agents', 'setup', '--status', '--scope', 's', '--lang', 'en'], { root: f.root, env: f.options.env,
+      agentPackage: { inspect, trust: inspect, install: inspect }, stdout: { write(chunk: string) { text += chunk; } } });
+    return text;
+  };
+  expect(await status()).not.toContain('The reviewer gets no work');
+  const off = { ...review, workClass: 'off', apply: true };
+  for (const locale of ['en', 'tr']) {
+    let output = '', error = '';
+    const cli = { root: f.root, env: f.options.env, configureCodingTemplate: configureNativeCodingTemplate,
+      stdout: { write(text: string) { output += text; } }, stderr: { write(text: string) { error += text; } } };
+    const flags = ['coding', 'template', '--provider', off.provider, '--kind', off.kind, '--work-class', 'off', '--lang', locale];
+    expect(await main([...flags, '--preview'], cli), error).toBe(0);
+    expect(output).toContain(locale === 'en' ? 'Jobs already started keep their reviews' : 'Başlamış işlerin incelemeleri korunacak');
+    expect(output).toContain(locale === 'en' ? 'Propose plans awaiting approval again' : 'Onay bekleyen planları yeniden önerin');
+    await refusedOffTerminal(f.path, () => main([...flags, '--apply'], cli), () => error);
+  }
+  const stop = await configureNativeCodingTemplate(f.root, { ...off, apply: false }, f.options, person);
+  expect(stop.classReview?.changes).toContainEqual(expect.objectContaining({ kind: review.kind, previousClassId: 'review', classId: null }));
+  await expect(configureNativeCodingTemplate(f.root, off, f.options, person)).rejects.toMatchObject({ code: 'CODING_TEMPLATE_WORK_CLASS_REVIEW' });
+  await expect(configureNativeCodingTemplate(f.root, { ...off, digest: preview.digest }, f.options, person)).rejects.toMatchObject({ code: 'CONFIG_CONCURRENT_REVISION_HOLD' });
+  const disabled = await configureNativeCodingTemplate(f.root, { ...off, digest: stop.digest }, f.options, person);
+  expect(disabled.registry.workClasses?.bindings).not.toContainEqual({ kind: review.kind, classId: 'review' });
+  expect(disabled.registry.kinds).toEqual(done.registry.kinds);
+  expect(await status()).toContain('The reviewer gets no work');
+  expect((await configureNativeCodingTemplate(f.root, { ...off, apply: false }, f.options, person)).status).toBe('unchanged');
+  const again = await configureNativeCodingTemplate(f.root, { ...review, apply: false }, f.options, person);
+  expect(again.registry.workClasses?.bindings).toEqual(done.registry.workClasses?.bindings);
 });

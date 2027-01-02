@@ -15,6 +15,8 @@ import * as engine from '#engine/index.js';
 import * as platform from '#platform/index.js';
 import { walkConfiguredBeuser, readConfiguredBeuserReport, admitConfiguredBeuserWalk, setupConfiguredBeuser } from '#composition/core/beuser/index.js';
 import { openConfiguredAttemptStore } from '../support/configured-open.js';
+import { interruptedConfigApproval } from '../support/interrupted-config-approval.js';
+import { unsetRunnerMarkers } from '../support/person-env.js';
 import { recordedExecutionSupervisor, validateBeuserSupervisorProfile } from '#composition/core/supervisors/index.js';
 import { beuserCommand, formatBeuserReport } from '#surfaces/core/cli-beuser/index.js';
 import * as human from '#surfaces/core/cli-human/index.js';
@@ -315,6 +317,28 @@ it.skipIf(process.platform !== 'linux')('carries real driver look/argv failures 
   }
 });
 
+
+it.skipIf(process.platform !== 'linux').each(['immediately', 'after expiry'])('BeUser setup needs a fresh card after a sealed but interrupted settings write (%s)', async when => {
+  const f = await reportFixture();
+  try {
+    const file = join(f.root, '.deckent/config.json'), config = JSON.parse(await readFile(file, 'utf8')), profile = join(f.root, 'profile.json');
+    await writeFile(profile, JSON.stringify(config.admission)); delete config.admission;
+    await writeFile(file, JSON.stringify(config)); clearConfigCache();
+    unsetRunnerMarkers();
+    vi.spyOn(adapters, 'attestLocalInteractiveTerminal').mockResolvedValue(true);
+    vi.spyOn(engine, 'inspectRoleModelsInScope').mockImplementation(async (_, role, scopeId) => ({ schemaVersion: 1, role, scopeId, revision: 'fixture',
+      models: ['walker', 'evaluator'].map(modelId => ({ channelId: 'configured', modelId, active: true, tier: null, basis: 'connected' as const })) }));
+    vi.spyOn(engine, 'roleModelInvocationReference').mockReturnValue({ providerId: 'configured', providerVersion: 1, modelId: 'walker', modelVersion: 1 });
+    const input = { scopeId: 'scope', profile, apply: false };
+    const preview = await setupConfiguredBeuser(f.root, input, f.options);
+    if (!('digest' in preview)) throw Error('expected preview');
+    const submit = () => setupConfiguredBeuser(f.root, { ...input, apply: true, expect: preview.digest }, f.options);
+    const result = await interruptedConfigApproval(f.root, f.options, input.scopeId, 'admission', submit,
+      async () => { expect(await submit()).toMatchObject({ status: 'approval-pending' }); }, when === 'after expiry');
+    expect(result).toMatchObject({ status: 'applied' });
+    expect(JSON.parse(await readFile(file, 'utf8')).admission).toEqual(preview.admission);
+  } finally { vi.unstubAllEnvs(); await f.dispose(); }
+});
 
 it.skipIf(process.platform !== 'linux')('setup and admission refuse a controller executable before any realm can start or configuration can be installed', async () => {
   const f = await reportFixture();

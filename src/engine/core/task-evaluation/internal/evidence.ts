@@ -75,10 +75,13 @@ export async function readBeuserDispatchEvidence(dispatch: DispatchRecord, param
   const file = envelope.files?.find(f => f.name === pinned.fileName);
   if (!file || file.status !== 'collected') return null;
   const bytes = await read(file.receipt);
-  let data;
-  try { data = beuserEvidenceSchema.safeParse(JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes))); }
+  let data, text;
+  try {
+    text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+    data = beuserEvidenceSchema.safeParse(JSON.parse(text));
+  }
   catch { return null; }
-  if (!data.success || hasSecret(JSON.stringify(data.data))) return null;
+  if (!data.success || hasSecret(text)) return null;
   // An interrupted process can retain partial observations but cannot prove the complete lifecycle.
   return dispatch.terminal.interrupted === false ? data.data : null;
 }

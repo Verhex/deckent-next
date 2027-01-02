@@ -96,7 +96,7 @@ export function assertRunProposalSource(proposal: RunProposal, receipt: ModelInv
     if ((contribution.schemaVersion === 2 && contribution.billingAxis !== modelInvocationBillingAxis(receipt.profile)) || contribution.requestDigest !== receipt.request.requestDigest || contribution.activationRevision !== receipt.activationRevision
       || contribution.bindingDigest !== receipt.request.expectedBinding.digest || !text) throw ErrorRegistry.createError('RUN_PROPOSAL_SOURCE_INVALID');
     // The system may only narrow the model's ceiling (BrainPlanApplication caps it at the remaining money); graph and permissions are exact.
-    const draft = parseBrainDraft(text, known), ceiling = proposal.budgetCeiling;
+    const draft = parseBrainDraft(text, known, { recordedDigest: contribution.outputDigest }), ceiling = proposal.budgetCeiling;
     if (brainOutputDigest(draft) !== contribution.outputDigest || ceiling.currency !== draft.budgetCeiling.currency || ceiling.limitMinorUnits > draft.budgetCeiling.limitMinorUnits
       || brainOutputDigest({ graph: proposal.graph, budgetCeiling: draft.budgetCeiling, requiredPermissions: proposal.requiredPermissions }) !== contribution.outputDigest) throw ErrorRegistry.createError('RUN_PROPOSAL_SOURCE_INVALID');
   }

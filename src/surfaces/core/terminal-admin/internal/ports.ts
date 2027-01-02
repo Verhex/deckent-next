@@ -42,6 +42,7 @@ export function terminalAdminPorts(input: TerminalAdminInput): Readonly<{ inspec
     model: args => modelLines(call, args),
     usage: (args, view) => usageLines(call, args, view.usage),
     doctor: () => doctorLines(input.doctor),
+    agents: async args => (await import('#surfaces/core/monitor/index.js')).agentWorkLines(call.context.inspectAgentStats, call.root, call.scopeId, call.options, call.locale, args),
     roles: args => rolesLines(call, args),
     scope: (args, view) => scopeLines(call, identity, args, input.principalName ?? null, view.sessionFullAccess === true),
   }, info: { labels: terminalInfoLabels(input.locale), ports: {

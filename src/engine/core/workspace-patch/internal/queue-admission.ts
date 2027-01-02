@@ -1,5 +1,6 @@
+import { ErrorRegistry } from '#platform/index.js';
 import { createHash } from 'node:crypto';
-import { TargetQueueError, sameAttemptIdentity, type AttemptIdentity, type TargetBinding, type TargetQueueRequest, type VerifiedPrincipal, type RunSnapshot } from '#domain/index.js';
+import { reviewAllowsDelivery, TargetQueueError, sameAttemptIdentity, type AttemptIdentity, type TargetBinding, type TargetQueueRequest, type VerifiedPrincipal, type RunSnapshot } from '#domain/index.js';
 import { AuditApplication } from '#engine/core/audit/index.js';
 import { TargetQueueApplication, type TargetQueueStore, type TargetQueueBounds, type TargetQueueAudit } from '#engine/core/effect/index.js';
 import type { DispatchIdentityAuthorization } from '#engine/core/dispatch/index.js';
@@ -13,6 +14,7 @@ export function createWorkspaceQueueAdmission(queue: TargetQueueStore, authoriza
     const binding = await ports.binding(request.target.target.id);
     if (JSON.stringify(binding) !== JSON.stringify(request.target) || policyRevision !== request.policyRevision) throw new TargetQueueError('QUEUE_CONFLICT');
     const { run, outputDigest, verification } = await ports.read(request.identity), task = run?.progress.find(row => row.taskId === request.identity.taskId);
+    if (run && !verification && request.operation !== 'rollback' && !reviewAllowsDelivery(run, request.identity.taskId)) throw ErrorRegistry.createError('AGENT_REVIEW_PENDING');
     if (!run || verification && request.operation !== 'rollback' || run.revision < request.acceptedRevision || task?.phase !== 'accepted'
       || !run.bindings.some(row => sameAttemptIdentity(row.identity, request.identity)) || outputDigest !== request.outputDigest) throw new TargetQueueError('QUEUE_AUTHORITY_REQUIRED');
     if (request.delegation) assertRunDeliveryIntent(run, request, ports.permit?.(run));
@@ -26,6 +28,7 @@ export function createWorkspaceQueueAdmission(queue: TargetQueueStore, authoriza
   };
   const accepted = async (identity: AttemptIdentity) => {
     const { run, outputDigest, verification } = await ports.read(identity);
+    if (run && !verification && !reviewAllowsDelivery(run, identity.taskId)) throw ErrorRegistry.createError('AGENT_REVIEW_PENDING');
     if (!run || verification || !outputDigest) throw new TargetQueueError('QUEUE_AUTHORITY_REQUIRED');
     return { acceptedRevision: run.revision, outputDigest };
   };

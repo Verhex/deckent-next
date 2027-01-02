@@ -32,10 +32,11 @@ export class SqliteInventoryReader implements DispatchInventoryStore {
       requireLedgerVersion(this.db, DISPATCH_LEDGER_VERSION);
     } catch (error) { this.db.close(); throw readFailure(error); }
   }
-  assertUndelivered(identity: import('#domain/index.js').AttemptIdentity) { new SqliteDeliveryJournal(this.db).assertAvailable(identity, true); }
+  assertUndelivered(identity: import('#domain/index.js').AttemptIdentity, reversed?: ReadonlySet<string>) { new SqliteDeliveryJournal(this.db).assertAvailable(identity, reversed ?? true); }
   loadDelivery(command: import('#engine/index.js').IntegrationDeliveryCommand) { return new SqliteDeliveryJournal(this.db).loadDelivery(command); }
   findDelivery(scope: string, id: string) { return new SqliteDeliveryJournal(this.db).findDelivery(scope, id); }
   deliveredAttempts(scope: string, run: string) { return new SqliteDeliveryJournal(this.db).deliveredAttempts(scope, run); }
+  deliveredIntents(scope: string, run: string) { return new SqliteDeliveryJournal(this.db).deliveredIntents(scope, run); }
   loadAdoption(scope: string, id: string) { return new SqliteAdoptionJournal(this.db).loadAdoption(scope, id); }
   async loadIntegration(query: import('#engine/index.js').IntegrationQuery) {
     requireLedgerVersion(this.db, INTEGRATION_LEDGER_VERSION);

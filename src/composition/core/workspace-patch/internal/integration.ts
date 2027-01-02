@@ -6,10 +6,11 @@ import type { AttemptIdentity } from '#domain/index.js';
 import { GitIntegrationTarget, openSqliteInventoryReader, resolveGitWorkTarget, validateExecutionSupervisorProfile } from '#adapters/index.js';
 import { permitPatchStarts, WorkspaceIntegrationInspection, integrationQuerySchema, type IntegrationQuery, WorkspacePatchApplication, WorkspaceIntegrationApplication, integrationCommandSchema, type IntegrationCommand, type RunBoundDispatchStore, type RunBoundTaskStore } from '#engine/index.js';
 import { runBoundPatchFailure, workspacePatchContext } from './configured.js';
-async function application(root: string, c: Awaited<ReturnType<typeof workspacePatchContext>>, store: RunBoundDispatchStore & RunBoundTaskStore & Parameters<typeof permitPatchStarts>[0] & Parameters<typeof c.sameWorkSource>[0]) {
+type Direct = NonNullable<ConstructorParameters<typeof GitIntegrationTarget>[5]>;
+async function application(root: string, c: Awaited<ReturnType<typeof workspacePatchContext>>, store: RunBoundDispatchStore & RunBoundTaskStore & Parameters<typeof permitPatchStarts>[0] & Direct['store'] & Parameters<typeof c.sameWorkSource>[0]) {
   if (!c.config.execution) throw ErrorRegistry.createError('EXECUTION_NOT_CONFIGURED'); await c.sameWorkSource(store);
   const target = new GitIntegrationTarget({ ...c.config.execution.git, ...(await resolveGitWorkTarget(resolve(root), c.config.execution, c.layout)).git, workspaceRoot: await inspectProductDirectory(c.layout, 'workspaces') },
-    { ...c.config.artifacts.patchPreview, maxBytes: c.config.artifacts.maxBytes }, undefined, permitPatchStarts(store, c.artifacts, c.config.artifacts.maxBytes, identity => c.authorization.authorizeIdentity('read-output', identity, c.principal)));
+    { ...c.config.artifacts.patchPreview, maxBytes: c.config.artifacts.maxBytes }, undefined, permitPatchStarts(store, c.artifacts, c.config.artifacts.maxBytes, identity => c.authorization.authorizeIdentity('read-output', identity, c.principal)), undefined, { targets: c.config.execution.adoption.targets, store });
   const patches = new WorkspacePatchApplication(store, c.artifacts, c.verifier, c.authorization, c.config.artifacts.maxBytes, c.scopeMode);
   return new WorkspaceIntegrationApplication(patches, target, c.verifier, c.authorization, c.artifacts, c.config.artifacts.maxBytes);
 }
